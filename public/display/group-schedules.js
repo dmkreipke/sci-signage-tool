@@ -191,10 +191,38 @@ function render() {
     } else {
       // All cards fit without scrolling — show them once, no duplicates
       track.innerHTML = cardsHtml;
+      fitPrograms(track);   // new card elements, so re-apply the per-card shrink
       halfWidth = 0;
       scrollX = 0;
     }
   });
+}
+
+// --- Re-layout when the screen size changes ---
+// Card widths, font sizes and row heights all depend on the viewport, so a render done at one
+// size is wrong at another (e.g. the window settles at its final size after the first load,
+// or display scaling changes). Re-render once the size stops changing, and again once fonts load.
+// Watch the card lane's actual laid-out size (more reliable than window 'resize', which can
+// fire before the new size has been applied).
+let resizeTimer = null;
+let lastLaneSize = '';
+function scheduleRelayout() {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (groups.length) render(); }, 200);
+}
+if (window.ResizeObserver) {
+  new ResizeObserver(entries => {
+    const r = entries[0].contentRect;
+    const size = `${Math.round(r.width)}x${Math.round(r.height)}`;
+    if (size === lastLaneSize) return;
+    lastLaneSize = size;
+    scheduleRelayout();
+  }).observe(document.getElementById('card-lane'));
+} else {
+  window.addEventListener('resize', scheduleRelayout);
+}
+if (document.fonts && document.fonts.ready) {
+  document.fonts.ready.then(() => { if (groups.length) render(); });
 }
 
 // --- Remove CSS animation class — we drive scroll via JS now ---
