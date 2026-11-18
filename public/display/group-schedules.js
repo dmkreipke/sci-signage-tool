@@ -117,6 +117,29 @@ function renderCard(g) {
   `;
 }
 
+// --- Auto-shrink ---
+// A card with more programs than fit gets its program text scaled down (only that card),
+// in small steps, until everything fits. Floor keeps text readable (~28px at 1920 wide).
+const PROG_SCALE_MIN  = 0.66;
+const PROG_SCALE_STEP = 0.04;
+
+function fitPrograms(track) {
+  track.querySelectorAll('.card').forEach(card => {
+    const list = card.querySelector('.card-programs');
+    card.style.removeProperty('--prog-scale');
+    if (!list) return;
+    const cell = list.parentElement;
+    const cs = getComputedStyle(cell);
+    const room = cell.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    let scale = 1;
+    // list.scrollHeight is its full content height (it can be squeezed shorter by the flex cell)
+    while (list.scrollHeight > room && scale > PROG_SCALE_MIN) {
+      scale = Math.max(PROG_SCALE_MIN, scale - PROG_SCALE_STEP);
+      card.style.setProperty('--prog-scale', scale.toFixed(2));
+    }
+  });
+}
+
 // --- Render ---
 function render() {
   const track = document.getElementById('card-track');
@@ -134,14 +157,29 @@ function render() {
 
   const maxPrograms = Math.max(1, ...groups.map(g => g.programs ? g.programs.length : 0));
   const maxLunches  = Math.max(1, ...groups.map(g => g.lunches  ? g.lunches.length  : 0));
-  const programsRowMin = Math.max(160, 48 + maxPrograms * 88);
-  const lunchRowMin    = Math.max(70, 24 + Math.min(maxLunches, 3) * 52);
-  document.documentElement.style.setProperty('--row-programs', `minmax(${programsRowMin}px, 2fr)`);
-  document.documentElement.style.setProperty('--row-lunch',    `minmax(${lunchRowMin}px, 1fr)`);
+  const rootStyle = document.documentElement.style;
+  const programsWant = Math.max(200, 48 + maxPrograms * 140);
+  const lunchRowMin  = Math.max(100, 24 + Math.min(maxLunches, 3) * 90);
 
   const cardsHtml = groups.map(renderCard).join('');
   track.innerHTML = cardsHtml + cardsHtml;   // duplicate for seamless loop
   track.style.transform = `translateX(-${scrollX}px)`;
+
+  // Header row: size it to the tallest group name. With the row set to max-content,
+  // each header cell's height is exactly what its content needs.
+  rootStyle.setProperty('--row-group', 'max-content');
+  const headerPx = Math.ceil(Math.max(160,
+    ...Array.from(track.querySelectorAll('.card-group-name')).map(el => el.getBoundingClientRect().height)));
+  rootStyle.setProperty('--row-group', `${headerPx}px`);
+
+  // Lunch + programs rows: programs get room for the busiest group, but never more than
+  // the card actually has left, so the rows can't add up to more than the card's height.
+  const cardH = track.querySelector('.card').clientHeight;
+  const programsRowMin = Math.max(0, Math.min(programsWant, cardH - headerPx - lunchRowMin));
+  rootStyle.setProperty('--row-lunch',    `minmax(${lunchRowMin}px, 1fr)`);
+  rootStyle.setProperty('--row-programs', `minmax(${programsRowMin}px, 2fr)`);
+
+  fitPrograms(track);
 
   requestAnimationFrame(() => {
     const lane = document.getElementById('card-lane');

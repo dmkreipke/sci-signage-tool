@@ -80,11 +80,11 @@ body {
   min-height: 0;
   overflow: hidden;
   display: grid;
-  grid-template-rows: var(--row-group, 100px) var(--row-lunch, 1fr) var(--row-programs, 2fr);
+  grid-template-rows: var(--row-group, 160px) var(--row-lunch, 1fr) var(--row-programs, 2fr);
 }
 
 .sidebar-row {
-  font-size: clamp(14px, 1.4vw, 20px);
+  font-size: clamp(16px, 1.25vw, 24px);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.14em;
@@ -104,6 +104,7 @@ body {
   position: relative;
   overflow: hidden;
   padding: 16px 0;
+  container-type: inline-size;
 }
 
 .card-track {
@@ -130,13 +131,14 @@ body {
 
 /* ----- Cards ----- */
 .card {
-  flex: 0 0 380px;
+  flex: 0 0 calc((100vw - 220px - 72px) / 3);   /* fallback: 3 cards across (lane = viewport - sidebar; 4 x 18px gaps/padding) */
+  flex: 0 0 calc((100cqw - 72px) / 3);          /* preferred: exact, from the lane's own width */
   background: rgba(0, 0, 0, 0.72);
   border: 1px solid rgba(213, 244, 60, 0.3);
   border-radius: 14px;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
   display: grid;
-  grid-template-rows: var(--row-group, 100px) var(--row-lunch, 1fr) var(--row-programs, 2fr);
+  grid-template-rows: var(--row-group, 160px) var(--row-lunch, 1fr) var(--row-programs, 2fr);
   overflow: hidden;
 }
 
@@ -161,14 +163,14 @@ body {
   border-bottom: 1px solid rgba(213, 244, 60, 0.3);
 }
 .card-group-label {
-  font-size: clamp(20px, 1.85vw, 28px);
+  font-size: clamp(26px, 2.5vw, 44px);
   font-weight: 800;
   color: #d5f43c;
   line-height: 1.15;
   text-align: center;
 }
 .card-arrive {
-  font-size: clamp(14px, 1.3vw, 20px);
+  font-size: clamp(18px, 1.6vw, 28px);
   font-weight: 600;
   color: rgba(255, 255, 255, 0.75);
   font-variant-numeric: tabular-nums;
@@ -189,14 +191,14 @@ body {
   padding-left: 8px;
 }
 .lunch-time {
-  font-size: clamp(18px, 2.4vw, 30px);
+  font-size: clamp(26px, 2.2vw, 42px);
   font-weight: 700;
   color: #ffffff;
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
 }
 .lunch-loc {
-  font-size: clamp(18px, 1.8vw, 24px);
+  font-size: clamp(20px, 1.6vw, 30px);
   color: rgba(255, 255, 255, 0.6);
   margin-top: 1px;
 }
@@ -215,27 +217,28 @@ body {
   border-left: 3px solid #d5f43c;
   padding-left: 10px;
 }
+/* --prog-scale is set per card by group-schedules.js when a card has too many programs to fit */
 .program-time {
-  font-size: clamp(22px, 2.1vw, 30px);
+  font-size: calc(clamp(26px, 2.2vw, 42px) * var(--prog-scale, 1));
   font-weight: 700;
   color: #ffffff;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .program-name {
-  font-size: clamp(22px, 2.1vw, 30px);
+  font-size: calc(clamp(26px, 2.2vw, 42px) * var(--prog-scale, 1));
   font-weight: 700;
   color: #ffffff;
   line-height: 1.2;
 }
 .program-loc {
-  font-size: clamp(18px, 1.8vw, 24px);
+  font-size: calc(clamp(20px, 1.6vw, 30px) * var(--prog-scale, 1));
   color: rgba(255, 255, 255, 0.6);
 }
 
 /* Empty placeholder */
 .empty-cell {
-  font-size: clamp(18px, 1.6vw, 24px);
+  font-size: clamp(22px, 1.6vw, 30px);
   color: rgba(255, 255, 255, 0.4);
 }
 
