@@ -108,6 +108,8 @@ function renderHero(current, upcoming) {
   const labelText = document.getElementById('hero-label-text');
   const titleEl = document.getElementById('hero-title');
   const descEl = document.getElementById('hero-desc');
+  const presEl = document.getElementById('hero-presenter');
+  const presName = document.getElementById('hero-presenter-name');
   const startEl = document.getElementById('hero-start');
   const endEl = document.getElementById('hero-end');
   const durEl = document.getElementById('hero-dur');
@@ -131,6 +133,7 @@ function renderHero(current, upcoming) {
     labelText.textContent = 'See You Tomorrow';
     labelEl.classList.remove('next');
     progEl.hidden = true;
+    presEl.hidden = true;
     return;
   }
   hero.classList.remove('is-concluded');
@@ -142,6 +145,8 @@ function renderHero(current, upcoming) {
 
   titleEl.textContent = ev.title;
   descEl.textContent = ev.description || lookupDesc(ev.title) || 'Live planetarium program in the Star Theater dome.';
+  presName.textContent = ev.presenter || '';
+  presEl.hidden = !ev.presenter;
   startEl.innerHTML = `${sf.pretty} <small>${sf.ampm}</small>`;
   endEl.innerHTML = `${ef.pretty} <small>${ef.ampm}</small>`;
   durEl.innerHTML = `${dur} <small>min</small>`;

@@ -430,3 +430,27 @@ html,body{margin:0;padding:0;background:#0a0a08;color:var(--sci-ink);font-family
 }
 .empty h2{font-family:'Barlow Condensed',sans-serif;font-size:90px;margin:0;color:var(--sci-green);text-transform:uppercase;letter-spacing:.03em}
 .empty p{font-size:34px;color:#e7ecc8;max-width:720px;margin:18px auto 0;line-height:1.4}
+
+/* ============ EVENING EVENT MODE ============ */
+.hdr-title .event-name{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1}
+.event-mode .hdr-title .sub{color:var(--sci-gold-bright)}
+.event-mode .hdr-title,
+.event-mode .clock,
+.event-mode .hdr-ends{margin-top:-8px}
+.hdr-ends{
+  display:flex;flex-direction:column;align-items:flex-end;margin-top:-30px;
+  padding-right:40px;border-right:2px solid rgba(243,247,223,.25);
+  font-family:'Barlow Condensed',sans-serif;text-transform:uppercase;line-height:1;
+}
+.hdr-ends[hidden]{display:none}
+.hdr-ends .label{font-size:22px;letter-spacing:.3em;color:var(--sci-green);font-weight:700;margin-bottom:8px}
+.hdr-ends .time{font-size:46px;color:#f3f7df;font-weight:800;letter-spacing:.04em;white-space:nowrap}
+
+/* Event mode with no promo cards: drop the rail and use the full width */
+#stage.no-rail .qr-rail{display:none}
+#stage.no-rail .hdr,
+#stage.no-rail .upnext,
+#stage.no-rail .ticker{right:0}
+#stage.no-rail .now,
+#stage.no-rail .empty{right:56px}
+#stage.no-rail .strip-row .event-card{flex:0 0 calc((100% - 84px) / 4)}

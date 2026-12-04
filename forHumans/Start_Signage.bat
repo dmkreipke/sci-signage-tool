@@ -4,8 +4,8 @@ echo ---------------------------------------
 echo Starting Star Theater Signage Server...
 echo ---------------------------------------
 
-:: 1. Navigate to your folder
-cd /d "C:\Users\dan.kreipke\Downloads\signageTool"
+:: 1. Navigate to project root (one level up from this script's folder)
+cd /d "%~dp0.."
 
 :: 2. Open the browser tabs FIRST
 echo Opening Admin Portal and Star Theater Display...

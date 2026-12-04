@@ -10,6 +10,10 @@ const COLUMN_MAP = {
 
 const KNOWN_LOCATIONS = ['Star Theater Planetarium', 'SCI Live Theater', 'Full Facility', 'Innovation Hallway'];
 
+// Suggested (not enforced): longer names wrap past two lines on the group schedules display.
+// Keep in step with GROUP_NAME_LIMIT in public/admin/admin.js.
+const GROUP_NAME_LIMIT = 32;
+
 function parseTimeToISO(timeStr) {
   if (!timeStr) return null;
   const match = timeStr.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
@@ -67,6 +71,7 @@ function parseCSV(buffer) {
 
   const rows = [];
   const warnings = [];
+  const longNames = new Set();   // warn once per group, not once per row
 
   for (let i = 0; i < records.length; i++) {
     const raw = records[i];
@@ -89,6 +94,12 @@ function parseCSV(buffer) {
       warnings.push({ rowIndex: i, id: row.id, issue: 'Missing location' });
     } else if (!KNOWN_LOCATIONS.includes(row.location)) {
       warnings.push({ rowIndex: i, id: row.id, issue: `Unknown location: "${row.location}"` });
+    }
+
+    if (row.groupName.length > GROUP_NAME_LIMIT && !longNames.has(row.groupName)) {
+      longNames.add(row.groupName);
+      const over = row.groupName.length - GROUP_NAME_LIMIT;
+      warnings.push({ rowIndex: rows.length, id: row.id, issue: `Group name "${row.groupName}" is ${over} character${over > 1 ? 's' : ''} over the suggested ${GROUP_NAME_LIMIT}` });
     }
 
     rows.push(row);

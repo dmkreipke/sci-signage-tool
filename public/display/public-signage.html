@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800;900&family=Barlow:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="public-signage.css">
+<link rel="stylesheet" href="public-signage.css?v=2">
 <style>
   .upnext { padding-top: 40px; padding-bottom: 72px; }
   .schedule-strip {
@@ -52,10 +52,14 @@
   <div id="stage" data-screen-label="Public Signage (Paginated)">
 
     <header class="hdr">
-      <div class="hdr-title">
+      <div class="hdr-title" id="hdr-title">
         Daily Programs &amp; Events
       </div>
       <div class="hdr-right">
+        <div class="hdr-ends" id="hdr-ends" hidden>
+          <span class="label">Event ends</span>
+          <span class="time" id="hdr-ends-time"></span>
+        </div>
         <div class="clock">
           <span id="clock-time">—</span>
           <span class="ampm" id="clock-ampm">—</span>
@@ -105,14 +109,14 @@
 
     <section id="done-area" class="empty" style="display:none">
       <div class="box">
-        <h2>Thank you for visiting the Science Center of Iowa</h2>
+        <h2 id="done-title">Thank you for visiting the Science Center of Iowa</h2>
         <p></p>
       </div>
     </section>
 
     <section class="upnext" id="upnext">
       <div class="upnext-head">
-        <div class="l"><span class="bar"></span> Up Next Today</div>
+        <div class="l"><span class="bar"></span> <span id="upnext-label">Up Next Today</span></div>
         <div class="r" id="upnext-count">—</div>
       </div>
       <div class="schedule-strip" id="strip">
@@ -132,6 +136,6 @@
 
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 <script src="time-override.js"></script>
-<script src="public-signage.js"></script>
+<script src="public-signage.js?v=2"></script>
 </body>
 </html>

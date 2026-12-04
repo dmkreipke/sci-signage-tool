@@ -18,6 +18,68 @@ let lastShowedQr = true;
 let specialTimer = null;
 let lastSpecialFingerprint = '';
 
+// Evening event mode: between an event's switch and end times the sign shows only that
+// event's programs. ?eventPreview=<id> forces the mode so it can be checked any day.
+const PREVIEW_EVENT_ID = new URLSearchParams(location.search).get('eventPreview');
+let modeKey = 'day';
+
+function isEventMode() {
+  const ev = currentData.evening;
+  if (!ev || !ev.programs || !ev.programs.length) return false;
+  if (PREVIEW_EVENT_ID) return true;
+  const now = nowMinutes();
+  return now >= toMin(ev.switchAt) && now < toMin(ev.endsAt);
+}
+
+function inEventMode() {
+  return modeKey !== 'day';
+}
+
+function applyMode() {
+  const ev = currentData.evening;
+  const eventMode = isEventMode();
+  const key = eventMode ? `${ev.id}|${ev.name}|${ev.endsAt}` : 'day';
+  if (key === modeKey) return;
+  modeKey = key;
+
+  document.getElementById('stage').classList.toggle('event-mode', eventMode);
+
+  const title = document.getElementById('hdr-title');
+  title.innerHTML = eventMode
+    ? `<span class="sub">Tonight at SCI</span><span class="event-name">${esc(ev.name)}</span>`
+    : 'Daily Programs &amp; Events';
+
+  const ends = document.getElementById('hdr-ends');
+  ends.hidden = !eventMode;
+  if (eventMode) {
+    const t = fmt12(toMin(ev.endsAt));
+    document.getElementById('hdr-ends-time').textContent = `${t.pretty} ${t.ampm}`;
+    fitEventName();
+  }
+
+  document.getElementById('upnext-label').textContent = eventMode ? 'Up Next Tonight' : 'Up Next Today';
+  document.getElementById('done-title').textContent = eventMode
+    ? `Thanks for joining us at ${ev.name}`
+    : 'Thank you for visiting the Science Center of Iowa';
+
+  restartSpecialRotation();
+  resetStrip();
+}
+
+// Long event names shrink to stay on one line beside the clock.
+function fitEventName() {
+  const el = document.querySelector('#hdr-title .event-name');
+  if (!el) return;
+  const hdr = document.querySelector('.hdr');
+  const right = document.querySelector('.hdr-right');
+  const max = hdr.clientWidth - right.offsetWidth - 56 - 64 - 40;
+  for (const size of [76, 68, 60, 52, 44, 38]) {
+    el.style.fontSize = size + 'px';
+    if (el.scrollWidth <= max) break;
+  }
+  el.style.maxWidth = max + 'px';
+}
+
 function toMin(t) {
   if (!t || typeof t !== 'string') return 0;
   const [h, m] = t.split(':').map(Number);
@@ -96,6 +158,7 @@ function makeNowCard(ev) {
     <div class="now-title">${esc(ev.title)}</div>
     <div class="now-meta">
       <div class="item"><span class="label">Location</span><span class="value">${esc(ev.location)}</span></div>
+      ${ev.presenter ? `<div class="item"><span class="label">Presenter</span><span class="value">${esc(ev.presenter)}</span></div>` : ''}
       <div class="item"><span class="label">Started</span><span class="value">${sf.pretty} ${sf.ampm}</span></div>
       <div class="item"><span class="label">Ends</span><span class="value">${ef.pretty} ${ef.ampm}</span></div>
     </div>
@@ -127,6 +190,7 @@ function makeNextUpCard(ev) {
     <div class="now-title">${esc(ev.title)}</div>
     <div class="now-meta">
       <div class="item"><span class="label">Location</span><span class="value">${esc(ev.location)}</span></div>
+      ${ev.presenter ? `<div class="item"><span class="label">Presenter</span><span class="value">${esc(ev.presenter)}</span></div>` : ''}
       <div class="item"><span class="label">Starts</span><span class="value">${sf.pretty} ${sf.ampm}</span></div>
       <div class="item"><span class="label">Ends</span><span class="value">${ef.pretty} ${ef.ampm}</span></div>
     </div>
@@ -255,6 +319,16 @@ let _stripState = null;
 let _stripTimer = null;
 let _stripFadeTimer = null;
 
+// Without the side rail the strip is wider, so it holds one more card.
+function stripPerPage() {
+  return document.getElementById('stage').classList.contains('no-rail') ? STRIP_PER_PAGE + 1 : STRIP_PER_PAGE;
+}
+
+function resetStrip() {
+  stopStripCycle();
+  _stripState = null;
+}
+
 function stopStripCycle() {
   if (_stripTimer) clearTimeout(_stripTimer);
   if (_stripFadeTimer) clearTimeout(_stripFadeTimer);
@@ -333,8 +407,13 @@ function renderScheduleStrip(items, anyNowPlaying, totalUpcoming) {
   const countEl = document.getElementById('upnext-count');
   const headLeft = document.querySelector('.upnext-head .l');
 
+  const eventMode = inEventMode();
+  const dayWord = eventMode ? 'tonight' : 'today';
+
   if (!items.length) {
-    countEl.textContent = anyNowPlaying ? 'Last program of the day' : 'Today’s programs have concluded';
+    countEl.textContent = anyNowPlaying
+      ? (eventMode ? 'Last program of the evening' : 'Last program of the day')
+      : (eventMode ? 'Tonight’s programs have concluded' : 'Today’s programs have concluded');
     if (headLeft) headLeft.style.display = 'none';
     rowEl.classList.remove('is-fading');
     rowEl.innerHTML = '';
@@ -348,14 +427,14 @@ function renderScheduleStrip(items, anyNowPlaying, totalUpcoming) {
   if (totalUpcoming > items.length) {
     countEl.textContent = `Next ${items.length} of ${totalUpcoming} programs`;
   } else {
-    countEl.textContent = `${totalUpcoming} program${totalUpcoming === 1 ? '' : 's'} remaining today`;
+    countEl.textContent = `${totalUpcoming} program${totalUpcoming === 1 ? '' : 's'} remaining ${dayWord}`;
   }
 
   if (_stripState && sameUpcomingList(_stripState.items, items)) return;
 
   stopStripCycle();
   rowEl.classList.remove('is-fading');
-  const pages = chunkPages(items, STRIP_PER_PAGE);
+  const pages = chunkPages(items, stripPerPage());
   _stripState = { items: items.slice(), pages, pageIdx: 0 };
   paintStripPage(rowEl, dotsEl, pages, 0);
   scheduleStripAdvance();
@@ -373,8 +452,9 @@ function renderClosingCard(closingTime) {
 }
 
 function render() {
+  applyMode();
   const now = nowMinutes();
-  const events = currentData.events || [];
+  const events = (inEventMode() ? currentData.evening.programs : currentData.events) || [];
   const remaining = events.filter(e => toMin(e.endTime) > now);
   const current = remaining.filter(e => toMin(e.startTime) <= now);
   const upcoming = remaining.filter(e => toMin(e.startTime) > now);
@@ -386,7 +466,7 @@ function render() {
     !!upcoming[0] &&
     (toMin(upcoming[0].startTime) - now) <= NEXT_UP_LOOKAHEAD_MIN;
   const dedupedUpcoming = heroBorrowsNext ? upcoming.slice(1) : upcoming;
-  const stripPool = dedupedUpcoming.slice(0, STRIP_MAX_CARDS);
+  const stripPool = dedupedUpcoming.slice(0, stripPerPage() * (STRIP_MAX_CARDS / STRIP_PER_PAGE));
 
   renderClock();
   renderNowArea(current, upcoming);
@@ -404,12 +484,18 @@ async function fetchData() {
     currentData = {
       events: (data.events || []).filter(e => !e.hidden),
       config: data.config || currentData.config,
+      evening: PREVIEW_EVENT_ID ? await fetchPreviewEvent() : (data.evening || null),
     };
     updateSpecialEvents(data.specialEvents || []);
     render();
   } catch {
     /* keep existing state on network error */
   }
+}
+
+async function fetchPreviewEvent() {
+  const res = await fetch(`/api/public-signage/evening/${encodeURIComponent(PREVIEW_EVENT_ID)}`, { cache: 'no-store' });
+  return res.ok ? res.json() : null;
 }
 
 function specialFingerprint(list) {
@@ -429,6 +515,23 @@ function restartSpecialRotation() {
   if (specialTimer) { clearTimeout(specialTimer); specialTimer = null; }
   nextSpecialIndex = 0;
   lastShowedQr = true;
+
+  // Event mode: promo cards only (no daily-schedule QR); with no promos the rail goes away.
+  const stage = document.getElementById('stage');
+  const noRail = inEventMode() && specialEvents.length === 0;
+  if (stage.classList.contains('no-rail') !== noRail) {
+    stage.classList.toggle('no-rail', noRail);
+    resetStrip();
+    fitEventName();
+  }
+  if (inEventMode()) {
+    if (noRail) { showQrPanel(); return; }   // rail is hidden by CSS
+    showSpecialPanel(specialEvents[0]);
+    nextSpecialIndex = 1;
+    if (specialEvents.length > 1) specialTimer = setTimeout(advanceSpecial, SPECIAL_PANEL_MS);
+    return;
+  }
+
   showQrPanel();
   if (specialEvents.length === 0) return;
   specialTimer = setTimeout(advanceSpecial, SPECIAL_QR_MS);
@@ -440,7 +543,7 @@ function advanceSpecial() {
     lastShowedQr = true;
     return;
   }
-  if (lastShowedQr) {
+  if (lastShowedQr || inEventMode()) {
     if (nextSpecialIndex >= specialEvents.length) nextSpecialIndex = 0;
     showSpecialPanel(specialEvents[nextSpecialIndex]);
     nextSpecialIndex += 1;

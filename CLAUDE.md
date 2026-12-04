@@ -56,6 +56,8 @@ Admin manual events + hidden event list → src/publicSignageStore.js → data/p
                                                 GET /api/public-signage/today → public-signage.html
 ```
 
+Evening events (`eveningEvents` in `data/public-signage.json`) are returned as `evening` by `/today`; `public-signage.js` switches itself into event mode between `switchAt` and `endsAt` (`?eventPreview=<id>` forces it). Not the same thing as `specialEvents`, which are the rail promo cards.
+
 The scraper uses HTTP caching headers (etag/Last-Modified) to avoid re-downloading unchanged pages. If the site is unreachable, the cache file keeps the display alive.
 
 Event identity for the hidden-events feature uses "signatures" — a `|`-joined string of `startTime|endTime|title|location` — because scraped events have no stable ID.

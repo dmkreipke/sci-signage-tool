@@ -252,7 +252,7 @@ function renderPreview(rows, warnings) {
     warningCount.textContent = `${warnings.length} warning${warnings.length > 1 ? 's' : ''}`;
     warningsPanel.hidden = false;
     warningsPanel.innerHTML = `<strong>Warnings — please review before publishing:</strong><ul>${
-      warnings.map(w => `<li>Row ${w.rowIndex + 1} (ID ${w.id}): ${w.issue}</li>`).join('')
+      warnings.map(w => `<li>Row ${w.rowIndex + 1} (ID ${w.id}): ${esc(w.issue)}</li>`).join('')
     }</ul>`;
   } else {
     warningCount.textContent = '';
@@ -281,7 +281,7 @@ function renderPreview(rows, warnings) {
     <tr class="${warnSet.has(i) ? 'warn-row' : ''}" data-index="${i}">
       <td contenteditable="true" data-field="startTime">${esc(row.startTime)}</td>
       <td><input data-field="programName" list="gs-programs" value="${esc(row.programName)}"></td>
-      <td><input data-field="groupName" list="gs-groups" value="${esc(row.groupName)}"></td>
+      ${groupNameCell(row.groupName)}
       <td class="${!row.location ? 'warn-cell' : ''}"><input data-field="location" list="gs-locations" value="${esc(row.location)}"></td>
       <td><button class="btn-row-remove" data-remove-index="${i}" data-tooltip="Remove this row" aria-label="Remove this row">×</button></td>
     </tr>
@@ -466,7 +466,7 @@ function renderManageTable() {
     <tr data-manage-index="${originalIndex}" class="${row._new ? 'new-row' : ''}">
       <td contenteditable="true" data-field="startTime">${esc(row.startTime)}</td>
       <td><input data-field="programName" list="gs-programs" value="${esc(row.programName)}"></td>
-      <td><input data-field="groupName" list="gs-groups" value="${esc(row.groupName)}"></td>
+      ${groupNameCell(row.groupName)}
       <td class="${!row.location ? 'warn-cell' : ''}"><input data-field="location" list="gs-locations" value="${esc(row.location)}"></td>
       <td><button class="btn-row-remove" data-remove-index="${originalIndex}" data-tooltip="Remove this row" aria-label="Remove this row">×</button></td>
     </tr>
@@ -615,6 +615,31 @@ function esc(str) {
   return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 
+// Suggested (not enforced): longer names wrap past two lines on the group schedules display.
+// Keep in step with GROUP_NAME_LIMIT in src/csvParser.js.
+const GROUP_NAME_LIMIT = 32;
+
+function groupNameHint(name) {
+  const over = String(name || '').trim().length - GROUP_NAME_LIMIT;
+  return over > 0
+    ? `${over} character${over > 1 ? 's' : ''} over. Try a shorter name so it fits the screen.`
+    : '';
+}
+
+function groupNameCell(name) {
+  const hint = groupNameHint(name);
+  // value is attribute-quoted, so double quotes need escaping on top of esc()
+  return `<td class="${hint ? 'long-name' : ''}"><input data-field="groupName" list="gs-groups" value="${esc(name).replace(/"/g, '&quot;')}"><div class="name-hint" aria-live="polite">${hint}</div></td>`;
+}
+
+// Update the hint as someone types, in both the preview and manage tables
+document.addEventListener('input', e => {
+  if (!e.target.matches('input[data-field="groupName"]')) return;
+  const hint = groupNameHint(e.target.value);
+  e.target.parentElement.classList.toggle('long-name', !!hint);
+  e.target.parentElement.querySelector('.name-hint').textContent = hint;
+});
+
 function parseTime(timeStr) {
   if (!timeStr) return '';
   const match = timeStr.match(/(\d{1,2}):(\d{2})\s?(AM|PM)?/i);
@@ -659,16 +684,18 @@ function psRelTime(iso) {
 async function loadPublicSignage() {
   spinner.hidden = false;
   try {
-    const [todayRes, manualRes, configRes, specialRes] = await Promise.all([
+    const [todayRes, manualRes, configRes, specialRes, eveningRes] = await Promise.all([
       fetch('/api/public-signage/today'),
       fetch('/api/public-signage/manual'),
       fetch('/api/public-signage/config'),
       fetch('/api/public-signage/special'),
+      fetch('/api/public-signage/evening'),
     ]);
     const today = await todayRes.json();
     const manual = await manualRes.json();
     const config = await configRes.json();
     const special = await specialRes.json();
+    const evening = await eveningRes.json();
 
     psTodayISO = today.today;
     psManualLocal = (manual.events || []).map(e => ({ ...e, _dirty: false, _new: false }));
@@ -679,6 +706,8 @@ async function loadPublicSignage() {
     renderPsDatalists(config);
     renderPsManualList();
     renderPsSpecialList();
+    psEveningList = evening.events || [];
+    renderPsEveningList();
     fillPsConfigForm(config);
     showState('publicSignage');
   } catch (err) {
@@ -692,7 +721,7 @@ function renderPsTodayTable(data) {
   const body = document.getElementById('ps-today-body');
   const events = data.events || [];
   if (events.length === 0) {
-    body.innerHTML = `<tr><td colspan="6" style="text-align:center;color:#8b949e;padding:20px">No events scheduled for today.</td></tr>`;
+    body.innerHTML = `<tr><td colspan="7" style="text-align:center;color:#8b949e;padding:20px">No events scheduled for today.</td></tr>`;
     return;
   }
   body.innerHTML = events.map(ev => {
@@ -704,6 +733,9 @@ function renderPsTodayTable(data) {
     const toggleCell = isWebsite
       ? `<td><label class="ps-hide-toggle tooltip-right" data-tooltip="Deselect to remove from displays. Select to keep on displays"><input type="checkbox" data-ps-hide-sig="${esc(psSignature(ev))}"${ev.hidden ? '' : ' checked'}></label></td>`
       : `<td style="text-align:center;color:#8b949e">—</td>`;
+    const presenterCell = isWebsite
+      ? `<td><input type="text" list="ps-presenters" placeholder="—" data-ps-presenter-sig="${esc(psSignature(ev))}" value="${esc(ev.presenter || '')}"></td>`
+      : `<td>${ev.presenter ? esc(ev.presenter) : '<span style="color:#8b949e">—</span>'}</td>`;
     return `
       <tr${rowClass}>
         ${toggleCell}
@@ -712,6 +744,7 @@ function renderPsTodayTable(data) {
         <td>${esc(ev.title)}</td>
         <td>${esc(ev.location)}</td>
         <td>${esc(ev.category || '')}</td>
+        ${presenterCell}
       </tr>
     `;
   }).join('');
@@ -764,7 +797,9 @@ function renderPsManualList() {
         <label class="ps-field"><span>Category</span>
           <input type="text" data-psf="category" list="ps-categories" value="${esc(ev.category)}">
         </label>
-        <div></div>
+        <label class="ps-field"><span>Presenter</span>
+          <input type="text" data-psf="presenter" list="ps-presenters" value="${esc(ev.presenter || '')}">
+        </label>
         <label class="ps-field ps-field-full"><span>Description</span>
           <textarea data-psf="description" rows="2" placeholder="Optional — shown on the 'Now Showing' card">${esc(ev.description)}</textarea>
         </label>
@@ -801,6 +836,9 @@ function fillPsConfigForm(config) {
   listLocations._savedValue = listLocations.value;
   categories.value = (config.categories || []).join('\n');
   categories._savedValue = categories.value;
+  const presenters = document.getElementById('ps-list-presenters');
+  presenters.value = (config.presenters || []).join('\n');
+  presenters._savedValue = presenters.value;
   document.getElementById('ps-lists-dirty').hidden = true;
 }
 
@@ -813,6 +851,7 @@ function renderPsDatalists(config) {
   fill('ps-titles', config.titles);
   fill('ps-locations', config.locations);
   fill('ps-categories', config.categories);
+  fill('ps-presenters', config.presenters);
 }
 
 function parsePsList(textareaId) {
@@ -825,23 +864,42 @@ function parsePsList(textareaId) {
 // Handlers
 document.getElementById('ps-today-body').addEventListener('change', async e => {
   const input = e.target.closest('input[data-ps-hide-sig]');
-  if (!input) return;
-  const signature = input.getAttribute('data-ps-hide-sig');
-  const shouldShow = input.checked;
-  const hidden = !shouldShow;
-  const tr = input.closest('tr');
-  if (tr) tr.classList.toggle('ps-row-hidden', hidden);
+  if (input) {
+    const signature = input.getAttribute('data-ps-hide-sig');
+    const shouldShow = input.checked;
+    const hidden = !shouldShow;
+    const tr = input.closest('tr');
+    if (tr) tr.classList.toggle('ps-row-hidden', hidden);
+    try {
+      const res = await fetch('/api/public-signage/hidden', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: psTodayISO, signature, hidden }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      input.checked = shouldShow ? false : true;
+      if (tr) tr.classList.toggle('ps-row-hidden', !hidden);
+      alert(`Failed to update visibility: ${err.message}`);
+    }
+    return;
+  }
+
+  const presInput = e.target.closest('input[data-ps-presenter-sig]');
+  if (!presInput) return;
+  const signature = presInput.getAttribute('data-ps-presenter-sig');
+  const prev = presInput.defaultValue;
   try {
-    const res = await fetch('/api/public-signage/hidden', {
+    const res = await fetch('/api/public-signage/presenter', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ date: psTodayISO, signature, hidden }),
+      body: JSON.stringify({ date: psTodayISO, signature, presenter: presInput.value.trim() }),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    presInput.defaultValue = presInput.value;
   } catch (err) {
-    input.checked = shouldShow ? false : true;
-    if (tr) tr.classList.toggle('ps-row-hidden', !hidden);
-    alert(`Failed to update visibility: ${err.message}`);
+    presInput.value = prev;
+    alert(`Failed to save presenter: ${err.message}`);
   }
 });
 
@@ -872,6 +930,7 @@ document.getElementById('btn-ps-add-manual').addEventListener('click', () => {
     location: '',
     category: 'Live Programs',
     description: '',
+    presenter: '',
     _new: true,
     _dirty: true,
   });
@@ -945,6 +1004,7 @@ document.getElementById('ps-manual-list').addEventListener('click', async e => {
         date: ev.date, startTime: ev.startTime, endTime: ev.endTime,
         title: ev.title, location: ev.location,
         category: ev.category, description: ev.description,
+        presenter: ev.presenter,
       };
       let res, data;
       if (ev._new) {
@@ -1454,10 +1514,12 @@ function checkPsListsDirty() {
   const titles = document.getElementById('ps-list-titles');
   const locs = document.getElementById('ps-list-locations');
   const cats = document.getElementById('ps-list-categories');
+  const pres = document.getElementById('ps-list-presenters');
   const changed =
     titles.value !== (titles._savedValue ?? '') ||
     locs.value !== (locs._savedValue ?? '') ||
-    cats.value !== (cats._savedValue ?? '');
+    cats.value !== (cats._savedValue ?? '') ||
+    pres.value !== (pres._savedValue ?? '');
   document.getElementById('ps-lists-dirty').hidden = !changed;
   if (changed) document.getElementById('ps-lists-status').textContent = '';
 }
@@ -1465,12 +1527,14 @@ function checkPsListsDirty() {
 document.getElementById('ps-list-titles').addEventListener('input', checkPsListsDirty);
 document.getElementById('ps-list-locations').addEventListener('input', checkPsListsDirty);
 document.getElementById('ps-list-categories').addEventListener('input', checkPsListsDirty);
+document.getElementById('ps-list-presenters').addEventListener('input', checkPsListsDirty);
 
 document.getElementById('btn-ps-save-lists').addEventListener('click', async () => {
   const payload = {
     titles: parsePsList('ps-list-titles'),
     locations: parsePsList('ps-list-locations'),
     categories: parsePsList('ps-list-categories'),
+    presenters: parsePsList('ps-list-presenters'),
   };
   const status = document.getElementById('ps-lists-status');
   status.textContent = '';
@@ -1566,6 +1630,218 @@ document.getElementById('btn-ps-save-lists').addEventListener('click', async () 
     }
   });
 })();
+
+// ---------- Evening events ----------
+
+let psEveningList = [];
+let psEveningDraft = null;   // working copy of the event being edited (id: null while new)
+let psEveningDirty = false;
+let psEveningCopyId = null;  // event whose "copy to date" row is open
+
+function escAttr(v) {
+  return esc(v).replace(/"/g, '&quot;');
+}
+
+function psDateLabel(iso) {
+  const d = new Date(`${iso}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function psAddDays(iso, days) {
+  const d = new Date(`${iso}T12:00:00`);
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function psBlankProgram() {
+  return { id: '', startTime: '', endTime: '', title: '', location: '', category: 'Special Events', presenter: '', description: '' };
+}
+
+function psEveningSummaryHtml(ev) {
+  const count = ev.programs.length;
+  const copyRow = psEveningCopyId === ev.id
+    ? `<div class="ps-evening-copy">
+         <label class="ps-field"><span>Copy to date</span>
+           <input type="date" data-pse-copy-date value="${escAttr(psAddDays(ev.date, 7))}">
+         </label>
+         <button class="btn-primary" data-pse-action="copy-confirm">Create copy</button>
+         <button class="btn-secondary" data-pse-action="copy-cancel">Cancel</button>
+       </div>`
+    : '';
+  return `
+    <div class="ps-evening-card" data-pse-id="${escAttr(ev.id)}">
+      <div class="ps-evening-row">
+        <div class="ps-evening-info">
+          <strong>${esc(ev.name)}</strong>
+          ${ev.date === psTodayISO ? '<span class="ps-badge ps-badge-manual">Today</span>' : ''}
+          <div class="ps-evening-meta">${esc(psDateLabel(ev.date))} · switches ${esc(psTimeTo12(ev.switchAt))} · ends ${esc(psTimeTo12(ev.endsAt))} · ${count} program${count === 1 ? '' : 's'}${count ? '' : ' (sign will not switch until you add one)'}</div>
+        </div>
+        <a class="btn-pill" href="/display/public-signage.html?eventPreview=${encodeURIComponent(ev.id)}" target="_blank" data-tooltip="See this event on the sign now, whatever the date">Preview</a>
+        <button class="btn-secondary" data-pse-action="edit">Edit</button>
+        <button class="btn-secondary" data-pse-action="copy" data-tooltip="Reuse this event and its programs on another date">Copy to date</button>
+        <button class="btn-danger" data-pse-action="delete">Delete</button>
+      </div>
+      ${copyRow}
+    </div>
+  `;
+}
+
+function psEveningEditorHtml() {
+  const d = psEveningDraft;
+  const field = (label, name, type, value, list) => `
+    <label class="ps-field ps-pse-${name}"><span>${label}</span>
+      <input type="${type}" data-psep="${name}" value="${escAttr(value)}"${list ? ` list="${list}"` : ''}>
+    </label>`;
+  const programs = d.programs.map((p, i) => `
+    <div class="ps-evening-program" data-pse-index="${i}">
+      ${field('Start', 'startTime', 'time', p.startTime)}
+      ${field('End', 'endTime', 'time', p.endTime)}
+      ${field('Title', 'title', 'text', p.title, 'ps-titles')}
+      ${field('Location', 'location', 'text', p.location, 'ps-locations')}
+      ${field('Category', 'category', 'text', p.category, 'ps-categories')}
+      ${field('Presenter', 'presenter', 'text', p.presenter, 'ps-presenters')}
+      <button class="btn-row-remove" data-pse-action="remove-program" title="Remove program" aria-label="Remove program">✕</button>
+      ${field('Description (optional)', 'description', 'text', p.description)}
+    </div>`).join('');
+  const head = (label, name, type) => `
+    <label class="ps-field"><span>${label}</span>
+      <input type="${type}" data-pse="${name}" value="${escAttr(d[name])}">
+    </label>`;
+  return `
+    <div class="ps-evening-card ps-evening-editor">
+      <div class="ps-evening-head">
+        ${head('Event name', 'name', 'text')}
+        ${head('Date', 'date', 'date')}
+        ${head('Signage switches at', 'switchAt', 'time')}
+        ${head('Event ends', 'endsAt', 'time')}
+      </div>
+      <div class="ps-evening-subhead">Event programs</div>
+      ${programs || '<div class="ps-empty">No programs yet.</div>'}
+      <div class="ps-evening-actions">
+        <button class="btn-secondary" data-pse-action="add-program">+ Add program</button>
+        <span class="ps-evening-spacer"></span>
+        <button class="btn-secondary" data-pse-action="cancel">Cancel</button>
+        <button class="btn-primary" data-pse-action="save">Save event</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderPsEveningList() {
+  const list = document.getElementById('ps-evening-list');
+  const sorted = [...psEveningList].sort((a, b) => a.date.localeCompare(b.date));
+  const upcoming = sorted.filter(e => e.date >= psTodayISO);
+  const past = sorted.filter(e => e.date < psTodayISO).reverse();
+  const card = ev => (psEveningDraft && psEveningDraft.id === ev.id ? psEveningEditorHtml() : psEveningSummaryHtml(ev));
+  const wasOpen = !!list.querySelector('details[open]');
+  const pastOpen = wasOpen || (psEveningDraft && past.some(e => e.id === psEveningDraft.id));
+
+  let html = psEveningDraft && !psEveningDraft.id ? psEveningEditorHtml() : '';
+  html += upcoming.map(card).join('');
+  if (!html) html = '<div class="ps-empty">No upcoming evening events.</div>';
+  if (past.length) {
+    html += `<details class="ps-evening-past"${pastOpen ? ' open' : ''}><summary>Past events (${past.length})</summary>${past.map(card).join('')}</details>`;
+  }
+  list.innerHTML = html;
+}
+
+function psDiscardEveningDraft() {
+  if (psEveningDraft && psEveningDirty && !confirm('Discard unsaved changes to the evening event?')) return false;
+  psEveningDraft = null;
+  psEveningDirty = false;
+  return true;
+}
+
+async function psEveningRequest(url, method, body) {
+  const res = await fetch(url, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.details ? data.details.join('\n') : (data.error || `HTTP ${res.status}`));
+  return data;
+}
+
+async function psReloadEvening() {
+  const data = await psEveningRequest('/api/public-signage/evening', 'GET');
+  psEveningList = data.events || [];
+  renderPsEveningList();
+}
+
+document.getElementById('btn-ps-add-evening').addEventListener('click', () => {
+  if (!psDiscardEveningDraft()) return;
+  psEveningDraft = { id: null, name: '', date: psTodayISO, switchAt: '', endsAt: '', programs: [psBlankProgram()] };
+  renderPsEveningList();
+});
+
+document.getElementById('ps-evening-list').addEventListener('input', e => {
+  if (!psEveningDraft) return;
+  const top = e.target.closest('[data-pse]');
+  const prog = e.target.closest('[data-psep]');
+  if (top) psEveningDraft[top.dataset.pse] = top.value;
+  else if (prog) psEveningDraft.programs[Number(prog.closest('[data-pse-index]').dataset.pseIndex)][prog.dataset.psep] = prog.value;
+  else return;
+  psEveningDirty = true;
+});
+
+document.getElementById('ps-evening-list').addEventListener('click', async e => {
+  const btn = e.target.closest('[data-pse-action]');
+  if (!btn) return;
+  const action = btn.dataset.pseAction;
+  const card = btn.closest('[data-pse-id]');
+  const id = card ? card.dataset.pseId : null;
+  const url = id ? `/api/public-signage/evening/${encodeURIComponent(id)}` : null;
+
+  if (action === 'add-program') {
+    const last = psEveningDraft.programs[psEveningDraft.programs.length - 1];
+    psEveningDraft.programs.push({ ...psBlankProgram(), startTime: last ? last.endTime : '' });
+    psEveningDirty = true;
+  } else if (action === 'remove-program') {
+    psEveningDraft.programs.splice(Number(btn.closest('[data-pse-index]').dataset.pseIndex), 1);
+    psEveningDirty = true;
+  } else if (action === 'cancel') {
+    if (!psDiscardEveningDraft()) return;
+  } else if (action === 'edit') {
+    if (!psDiscardEveningDraft()) return;
+    psEveningDraft = JSON.parse(JSON.stringify(psEveningList.find(ev => ev.id === id)));
+    psEveningCopyId = null;
+  } else if (action === 'copy') {
+    psEveningCopyId = id;
+  } else if (action === 'copy-cancel') {
+    psEveningCopyId = null;
+  } else {
+    spinner.hidden = false;
+    try {
+      if (action === 'save') {
+        const { id: draftId, ...payload } = psEveningDraft;
+        await psEveningRequest(
+          draftId ? `/api/public-signage/evening/${encodeURIComponent(draftId)}` : '/api/public-signage/evening',
+          draftId ? 'PATCH' : 'POST',
+          payload,
+        );
+        psEveningDraft = null;
+        psEveningDirty = false;
+      } else if (action === 'copy-confirm') {
+        const date = card.querySelector('[data-pse-copy-date]').value;
+        await psEveningRequest(`${url}/copy`, 'POST', { date });
+        psEveningCopyId = null;
+      } else if (action === 'delete') {
+        const ev = psEveningList.find(x => x.id === id);
+        if (!confirm(`Delete "${ev.name}" on ${psDateLabel(ev.date)}? This cannot be undone.`)) return;
+        await psEveningRequest(url, 'DELETE');
+      }
+      await psReloadEvening();
+    } catch (err) {
+      alert(`Evening event: ${err.message}`);
+    } finally {
+      spinner.hidden = true;
+    }
+    return;
+  }
+  renderPsEveningList();
+});
 
 // --- Initial tab activation (runs once all functions are defined) ---
 activateTab(localStorage.getItem(TAB_KEY) || 'group');

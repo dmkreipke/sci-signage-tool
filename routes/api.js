@@ -74,9 +74,13 @@ router.get('/public-signage/today', (req, res) => {
   const manual = publicStore.manualForDate(cached.today);
 
   const hiddenSet = publicStore.getHiddenSignatures(cached.today);
+  const presenterMap = publicStore.getPresenterOverrides(cached.today);
   const website = cached.stale
     ? []
-    : cached.events.map(ev => ({ ...ev, hidden: hiddenSet.has(publicStore.signatureFor(ev)) }));
+    : cached.events.map(ev => {
+        const sig = publicStore.signatureFor(ev);
+        return { ...ev, hidden: hiddenSet.has(sig), presenter: presenterMap[sig] || '' };
+      });
   const merged = [...website, ...manual].sort((a, b) =>
     a.startTime.localeCompare(b.startTime)
   );
@@ -94,6 +98,7 @@ router.get('/public-signage/today', (req, res) => {
     config,
     events: merged,
     specialEvents: publicStore.listSpecial(),
+    evening: publicStore.eveningForDate(cached.today),
   });
 });
 
@@ -139,6 +144,13 @@ router.delete('/public-signage/manual/:id', (req, res) => {
 router.put('/public-signage/hidden', (req, res) => {
   const { date, signature, hidden } = req.body || {};
   const result = publicStore.setHidden(date, signature, Boolean(hidden));
+  if (!result.ok) return res.status(400).json({ error: 'Invalid request', details: result.errors });
+  res.json({ ok: true });
+});
+
+router.put('/public-signage/presenter', (req, res) => {
+  const { date, signature, presenter } = req.body || {};
+  const result = publicStore.setPresenter(date, signature, presenter);
   if (!result.ok) return res.status(400).json({ error: 'Invalid request', details: result.errors });
   res.json({ ok: true });
 });
@@ -194,6 +206,44 @@ router.put('/public-signage/special/order', (req, res) => {
   const result = publicStore.reorderSpecial(ids);
   if (!result.ok) return res.status(400).json({ error: 'Reorder failed', details: result.errors });
   res.json({ ok: true, events: result.events });
+});
+
+// ----- Evening events (take over the public sign for a night) -----
+
+function sendEvening(res, result, okStatus = 200) {
+  if (!result.ok) {
+    const status = result.errors[0] === 'not found' ? 404 : 400;
+    return res.status(status).json({ error: 'Invalid event', details: result.errors });
+  }
+  res.status(okStatus).json(result.event);
+}
+
+router.get('/public-signage/evening', (req, res) => {
+  res.json({ events: publicStore.listEvening() });
+});
+
+router.get('/public-signage/evening/:id', (req, res) => {
+  const event = publicStore.getEvening(req.params.id);
+  if (!event) return res.status(404).json({ error: 'not found' });
+  res.json(event);
+});
+
+router.post('/public-signage/evening', (req, res) => {
+  sendEvening(res, publicStore.addEvening(req.body || {}), 201);
+});
+
+router.patch('/public-signage/evening/:id', (req, res) => {
+  sendEvening(res, publicStore.updateEvening(req.params.id, req.body || {}));
+});
+
+router.delete('/public-signage/evening/:id', (req, res) => {
+  const result = publicStore.removeEvening(req.params.id);
+  if (!result.ok) return res.status(404).json({ error: 'not found' });
+  res.json({ ok: true });
+});
+
+router.post('/public-signage/evening/:id/copy', (req, res) => {
+  sendEvening(res, publicStore.copyEvening(req.params.id, (req.body || {}).date), 201);
 });
 
 // Catch multer errors (e.g. LIMIT_FILE_SIZE) so they return JSON instead of HTML

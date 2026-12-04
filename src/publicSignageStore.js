@@ -20,10 +20,13 @@ const DEFAULTS = {
   titles: [],
   locations: ['Star Theater Planetarium', 'SCI Live Theater', 'What on Earth?', 'Innovation Lab'],
   categories: ['Planetarium', 'Live Programs', 'Special Events'],
+  presenters: [],
   closingTime: '17:00',
   manualEvents: [],
   specialEvents: [],
+  eveningEvents: [],
   hiddenWebsiteEvents: {},
+  presenterOverrides: {},
 };
 
 function signatureFor(ev) {
@@ -45,6 +48,22 @@ function normalizeHiddenMap(input) {
       clean.push(v);
     }
     if (clean.length) out[date] = clean;
+  }
+  return out;
+}
+
+function normalizePresenterMap(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+  const out = {};
+  for (const [date, sigs] of Object.entries(input)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    if (!sigs || typeof sigs !== 'object' || Array.isArray(sigs)) continue;
+    const clean = {};
+    for (const [sig, name] of Object.entries(sigs)) {
+      const v = typeof name === 'string' ? name.trim() : '';
+      if (sig && v) clean[sig] = v;
+    }
+    if (Object.keys(clean).length) out[date] = clean;
   }
   return out;
 }
@@ -73,10 +92,13 @@ function read() {
       ...parsed,
       manualEvents: parsed.manualEvents || [],
       specialEvents: Array.isArray(parsed.specialEvents) ? parsed.specialEvents : [],
+      eveningEvents: Array.isArray(parsed.eveningEvents) ? parsed.eveningEvents : [],
       titles: Array.isArray(parsed.titles) ? parsed.titles : DEFAULTS.titles,
       locations: Array.isArray(parsed.locations) ? parsed.locations : DEFAULTS.locations,
       categories: Array.isArray(parsed.categories) ? parsed.categories : DEFAULTS.categories,
+      presenters: Array.isArray(parsed.presenters) ? parsed.presenters : DEFAULTS.presenters,
       hiddenWebsiteEvents: normalizeHiddenMap(parsed.hiddenWebsiteEvents),
+      presenterOverrides: normalizePresenterMap(parsed.presenterOverrides),
     };
   } catch {
     return { ...DEFAULTS };
@@ -102,6 +124,7 @@ function getConfig() {
     titles: data.titles,
     locations: data.locations,
     categories: data.categories,
+    presenters: data.presenters,
     closingTime: data.closingTime,
     publishedAt: data.publishedAt,
   };
@@ -124,6 +147,10 @@ function saveConfig(patch) {
   if ('categories' in patch) {
     const norm = normalizeList(patch.categories);
     if (norm !== null) data.categories = norm;
+  }
+  if ('presenters' in patch) {
+    const norm = normalizeList(patch.presenters);
+    if (norm !== null) data.presenters = norm;
   }
   return writeAll(data);
 }
@@ -159,6 +186,7 @@ function normalizeManual(input, id) {
     location: String(input.location).trim(),
     category: String(input.category || 'Live Programs').trim(),
     description: String(input.description || '').trim(),
+    presenter: String(input.presenter || '').trim(),
   };
 }
 
@@ -378,8 +406,156 @@ function setHidden(dateISO, signature, hidden) {
   return { ok: true };
 }
 
+function getPresenterOverrides(dateISO) {
+  const data = read();
+  return data.presenterOverrides[dateISO] || {};
+}
+
+function setPresenter(dateISO, signature, presenter) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateISO)) {
+    return { ok: false, errors: ['date must be YYYY-MM-DD'] };
+  }
+  if (typeof signature !== 'string' || !signature) {
+    return { ok: false, errors: ['signature required'] };
+  }
+  const name = String(presenter == null ? '' : presenter).trim();
+  const data = read();
+  const pruned = {};
+  if (data.presenterOverrides[dateISO]) {
+    pruned[dateISO] = { ...data.presenterOverrides[dateISO] };
+  }
+  const current = pruned[dateISO] || {};
+  if (name) current[signature] = name;
+  else delete current[signature];
+  if (Object.keys(current).length) pruned[dateISO] = current;
+  else delete pruned[dateISO];
+  data.presenterOverrides = pruned;
+  writeAll(data);
+  return { ok: true };
+}
+
+// ---------- Evening events ----------
+// A one-night program list that takes over the public sign between switchAt and endsAt.
+// (Not related to "specialEvents", which are the promo cards in the side rail.)
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function str(v) {
+  return String(v == null ? '' : v).trim();
+}
+
+function normalizeProgram(input) {
+  const p = input || {};
+  return {
+    id: str(p.id) || `program-${crypto.randomUUID()}`,
+    startTime: str(p.startTime),
+    endTime: str(p.endTime),
+    title: str(p.title),
+    location: str(p.location),
+    category: str(p.category) || 'Special Events',
+    description: str(p.description),
+    presenter: str(p.presenter),
+  };
+}
+
+function normalizeEvening(input, id, createdAt) {
+  const programs = Array.isArray(input.programs) ? input.programs.map(normalizeProgram) : [];
+  programs.sort((a, b) => a.startTime.localeCompare(b.startTime));
+  return {
+    id,
+    name: str(input.name),
+    date: str(input.date),
+    switchAt: str(input.switchAt),
+    endsAt: str(input.endsAt),
+    programs,
+    createdAt: createdAt || new Date().toISOString(),
+  };
+}
+
+function validateEvening(evt, others) {
+  const errors = [];
+  if (!evt.name) errors.push('event name is required');
+  if (!DATE_RE.test(evt.date)) errors.push('date is required');
+  if (!TIME_RE.test(evt.switchAt)) errors.push('"signage switches at" time is required');
+  if (!TIME_RE.test(evt.endsAt)) errors.push('"event ends" time is required');
+  if (TIME_RE.test(evt.switchAt) && TIME_RE.test(evt.endsAt) && evt.endsAt <= evt.switchAt) {
+    errors.push('event must end after the signage switches (events past midnight are not supported)');
+  }
+  const clash = others.find(o => o.date === evt.date);
+  if (clash) errors.push(`"${clash.name}" is already scheduled on ${evt.date} (one evening event per day)`);
+  evt.programs.forEach((p, i) => {
+    const n = `program ${i + 1}`;
+    if (!TIME_RE.test(p.startTime) || !TIME_RE.test(p.endTime)) errors.push(`${n}: start and end times are required`);
+    else if (p.endTime <= p.startTime) errors.push(`${n}: end time must be after start time`);
+    if (!p.title) errors.push(`${n}: title is required`);
+    if (!p.location) errors.push(`${n}: location is required`);
+  });
+  return errors;
+}
+
+function listEvening() {
+  return read().eveningEvents;
+}
+
+function getEvening(id) {
+  return read().eveningEvents.find(e => e.id === id) || null;
+}
+
+function eveningForDate(iso) {
+  return read().eveningEvents.find(e => e.date === iso) || null;
+}
+
+function addEvening(input) {
+  const data = read();
+  const evt = normalizeEvening(input, `evening-${crypto.randomUUID()}`);
+  const errors = validateEvening(evt, data.eveningEvents);
+  if (errors.length) return { ok: false, errors };
+  data.eveningEvents = [...data.eveningEvents, evt];
+  writeAll(data);
+  return { ok: true, event: evt };
+}
+
+function updateEvening(id, patch) {
+  const data = read();
+  const current = data.eveningEvents.find(e => e.id === id);
+  if (!current) return { ok: false, errors: ['not found'] };
+  const evt = normalizeEvening({ ...current, ...patch }, id, current.createdAt);
+  const errors = validateEvening(evt, data.eveningEvents.filter(e => e.id !== id));
+  if (errors.length) return { ok: false, errors };
+  data.eveningEvents = data.eveningEvents.map(e => (e.id === id ? evt : e));
+  writeAll(data);
+  return { ok: true, event: evt };
+}
+
+function removeEvening(id) {
+  const data = read();
+  const next = data.eveningEvents.filter(e => e.id !== id);
+  if (next.length === data.eveningEvents.length) return { ok: false };
+  data.eveningEvents = next;
+  writeAll(data);
+  return { ok: true };
+}
+
+function copyEvening(id, date) {
+  const source = getEvening(id);
+  if (!source) return { ok: false, errors: ['not found'] };
+  return addEvening({
+    ...source,
+    date,
+    programs: source.programs.map(p => ({ ...p, id: '' })),
+  });
+}
+
 module.exports = {
   read,
+  listEvening,
+  getEvening,
+  eveningForDate,
+  addEvening,
+  updateEvening,
+  removeEvening,
+  copyEvening,
   getConfig,
   saveConfig,
   listManual,
@@ -390,6 +566,8 @@ module.exports = {
   signatureFor,
   getHiddenSignatures,
   setHidden,
+  getPresenterOverrides,
+  setPresenter,
   listSpecial,
   addSpecial,
   updateSpecial,

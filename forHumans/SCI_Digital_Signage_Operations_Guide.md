@@ -110,6 +110,18 @@ The system fetches today's events from the SCI public calendar automatically. Th
 
 Click **Refresh from website** to force an immediate re-scrape if you've just updated the website.
 
+#### Evening Events (after-hours special events)
+
+Use **+ New evening event** to give one night its own program list. Set the event name, date, the time the signage should switch over, and the time the event ends, then add the programs.
+
+- On that date the public sign switches automatically at the switch time and switches back at the end time. Nothing needs to change in Yodeck, and there is no need to enter programs for the wrong date and move them later.
+- While switched, the sign shows only the event's programs, the event name and end time in the header, and a thank-you screen after the last program. The daily-schedule QR code is hidden.
+- Special Events promo cards still rotate in the side rail. If none are visible, the rail is removed and the sign uses the full width.
+- The ticker text stays the same as daytime.
+- **Preview** shows the event on the sign immediately, whatever the date.
+- **Copy to date** reuses an event and its programs for the next occurrence.
+- One evening event per day, and it cannot run past midnight.
+
 #### Manual Events
 
 Use **+ Add manual event** to create an event that isn't on the website calendar — walk-in programs, last-minute additions, or announcements. Each manual event has:

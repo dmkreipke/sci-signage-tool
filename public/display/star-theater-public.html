@@ -327,6 +327,17 @@
     overflow: hidden;
     margin-bottom: 22px;
   }
+  .hero-presenter {
+    font-family: 'Barlow Condensed', sans-serif;
+    font-weight: 600;
+    font-size: 22px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 18px;
+  }
+  .hero-presenter b { color: var(--gold-2); font-weight: 700; margin-left: 6px; }
+  .hero.is-concluded .hero-presenter { display: none; }
   .hero-meta {
     display: grid;
     grid-template-columns: 1fr 1fr 1fr;
@@ -691,6 +702,7 @@
       </div>
       <h2 class="hero-title" id="hero-title">—</h2>
       <p class="hero-desc" id="hero-desc">—</p>
+      <p class="hero-presenter" id="hero-presenter" hidden>Presented by <b id="hero-presenter-name"></b></p>
       <div class="hero-meta">
         <div class="meta-cell">
           <div class="lbl">Start</div>

@@ -140,6 +140,24 @@ function fitPrograms(track) {
   });
 }
 
+// A group name that would run past two lines is scaled down (only that card), so one long
+// name doesn't make the whole group row taller. Extremely long names stop at the floor.
+const NAME_SCALE_MIN  = 0.6;
+const NAME_SCALE_STEP = 0.04;
+
+function fitNames(track) {
+  track.querySelectorAll('.card').forEach(card => {
+    const label = card.querySelector('.card-group-label');
+    card.style.removeProperty('--name-scale');
+    let scale = 1;
+    const lines = () => Math.round(label.getBoundingClientRect().height / parseFloat(getComputedStyle(label).lineHeight));
+    while (lines() > 2 && scale > NAME_SCALE_MIN) {
+      scale = Math.max(NAME_SCALE_MIN, scale - NAME_SCALE_STEP);
+      card.style.setProperty('--name-scale', scale.toFixed(2));
+    }
+  });
+}
+
 // --- Render ---
 function render() {
   const track = document.getElementById('card-track');
@@ -168,6 +186,7 @@ function render() {
   // Header row: size it to the tallest group name. With the row set to max-content,
   // each header cell's height is exactly what its content needs.
   rootStyle.setProperty('--row-group', 'max-content');
+  fitNames(track);   // before measuring, so the row is sized to the shrunken names
   const headerPx = Math.ceil(Math.max(160,
     ...Array.from(track.querySelectorAll('.card-group-name')).map(el => el.getBoundingClientRect().height)));
   rootStyle.setProperty('--row-group', `${headerPx}px`);
@@ -191,7 +210,8 @@ function render() {
     } else {
       // All cards fit without scrolling — show them once, no duplicates
       track.innerHTML = cardsHtml;
-      fitPrograms(track);   // new card elements, so re-apply the per-card shrink
+      fitNames(track);      // new card elements, so re-apply the per-card shrinks
+      fitPrograms(track);
       halfWidth = 0;
       scrollX = 0;
     }

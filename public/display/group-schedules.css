@@ -163,7 +163,8 @@ body {
   border-bottom: 1px solid rgba(213, 244, 60, 0.3);
 }
 .card-group-label {
-  font-size: clamp(26px, 2.5vw, 44px);
+  /* --name-scale is set per card by group-schedules.js to keep long names to two lines */
+  font-size: calc(clamp(26px, 2.5vw, 44px) * var(--name-scale, 1));
   font-weight: 800;
   color: #d5f43c;
   line-height: 1.15;

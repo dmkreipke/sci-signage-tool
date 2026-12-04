@@ -487,6 +487,11 @@ td > input[data-field]:focus {
 .warn-cell { color: var(--accent-gold); }
 .warn-cell > input[data-field] { color: var(--accent-gold); }
 
+/* Group name longer than suggested */
+td.long-name > input[data-field] { box-shadow: 0 0 0 1px var(--accent-gold) inset; }
+.name-hint { color: var(--accent-gold); font-size: 0.8rem; padding: 2px 16px 8px; }
+.name-hint:empty { display: none; }
+
 .btn-row-remove {
   background: transparent;
   color: var(--accent-red);
@@ -836,4 +841,31 @@ body.bright-mode .ps-dirty-note-right { color: var(--accent-gold); }
   .ps-lists-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Evening events */
+.ps-evening-list { display: flex; flex-direction: column; gap: 12px; }
+.ps-evening-card { background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
+.ps-evening-editor { border-color: color-mix(in srgb, var(--accent-cyan) 50%, transparent); }
+.ps-evening-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ps-evening-info { flex: 1; min-width: 240px; }
+.ps-evening-meta { font-size: 0.8rem; color: var(--text-secondary); margin-top: 4px; }
+.ps-evening-copy { display: flex; align-items: flex-end; gap: 10px; margin-top: 12px; justify-content: flex-end; flex-wrap: wrap; }
+.ps-evening-head { display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); gap: 12px 14px; }
+.ps-evening-subhead { margin: 18px 0 4px; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-secondary); }
+.ps-evening-program {
+  display: grid;
+  grid-template-columns: 126px 126px minmax(0, 1.5fr) minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px 10px;
+  align-items: end;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.ps-evening-program .ps-pse-description { grid-column: 1 / -1; }
+.ps-evening-actions { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+.ps-evening-spacer { flex: 1; }
+.ps-evening-past summary { cursor: pointer; color: var(--text-secondary); font-size: 0.85rem; margin-bottom: 8px; }
+.ps-evening-past .ps-evening-card { margin-bottom: 12px; }
+@media (max-width: 900px) {
+  .ps-evening-head, .ps-evening-program { grid-template-columns: 1fr 1fr; }
 }

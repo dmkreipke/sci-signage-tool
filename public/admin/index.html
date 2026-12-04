@@ -247,6 +247,7 @@
                 <th>Title</th>
                 <th>Location</th>
                 <th>Category</th>
+                <th>Presenter</th>
               </tr>
             </thead>
             <tbody id="ps-today-body"></tbody>
@@ -280,9 +281,22 @@
       </section>
 
       <section class="ps-section">
+        <div class="ps-section-head">
+          <h3 class="ps-heading">Evening events</h3>
+          <button id="btn-ps-add-evening" class="btn-secondary" data-tooltip="Set up a program list that takes over the public sign for one evening">+ New evening event</button>
+        </div>
+        <div class="help-sub">
+          For after-hours events. On the event's date the public sign switches over at the time you set,
+          shows only these programs, and switches back when the event ends. No daily-schedule QR code;
+          Special events above still rotate in the side rail (the rail hides if there are none).
+        </div>
+        <div id="ps-evening-list" class="ps-evening-list"></div>
+      </section>
+
+      <section class="ps-section">
         <h3 class="ps-heading">Dropdown lists</h3>
         <div class="help-sub">
-          Controls the autocomplete options for the Title, Location, and Category fields
+          Controls the autocomplete options for the Title, Location, Category, and Presenter fields
           in Manual events above. One entry per line.
         </div>
         <div class="ps-lists-grid">
@@ -297,6 +311,10 @@
           <label class="ps-field">
             <span>Categories</span>
             <textarea id="ps-list-categories" rows="6"></textarea>
+          </label>
+          <label class="ps-field">
+            <span>Presenters</span>
+            <textarea id="ps-list-presenters" rows="6"></textarea>
           </label>
           <div class="ps-field-actions">
             <span id="ps-lists-status" class="ps-status-note"></span>
@@ -347,6 +365,7 @@
       <datalist id="ps-titles"></datalist>
       <datalist id="ps-locations"></datalist>
       <datalist id="ps-categories"></datalist>
+      <datalist id="ps-presenters"></datalist>
     </div>
     </div>
     <!-- End Public Schedule tab panel -->
