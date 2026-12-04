@@ -157,9 +157,13 @@ Card management:
 - **Delete** is permanent.
 - **Replace image** swaps the poster; **Remove image** clears it.
 
+#### Finding Your Way Around
+
+Buttons at the top of the tab jump to each section and stay in view as you scroll. On the day of an evening event, a banner says when the sign will switch, and **Today's schedule** lists the evening programs after the daytime ones.
+
 #### Closing Time
 
-The **Closing time** input sets when the Science Center closes today. Once a time is saved, a **SCI Closes At…** card appears on the public display and stays visible for the rest of the day.
+Open **Settings** at the bottom of the tab (closing time, signage text, and dropdown lists are folded there). The **Closing time** input sets when the Science Center closes today. Once a time is saved, a **SCI Closes At…** card appears on the public display and stays visible for the rest of the day.
 
 Click **Save closing time** to commit. Edits to the time show an *unsaved changes* note until saved. Leave the field blank to suppress the closing card.
 
@@ -321,7 +325,7 @@ exit
 | Reorder special event cards | Admin → Public Signage tab → drag the ⋮⋮ handle on a saved card |
 | Temporarily hide a special event | Admin → Public Signage tab → Hide from Display on the card |
 | Hide a scraped event from display | Admin → Public Signage tab → uncheck the event's Show checkbox |
-| Set closing-time card on public display | Admin → Public Signage tab → Closing time → Save closing time |
+| Set closing-time card on public display | Admin → Public Signage tab → Settings → Closing time → Save closing time |
 | Preview a display | Add `?preview` to the display URL in your browser |
 | Simulate a different time | Admin portal → Time pill (top bar) → enable and set time |
 | SSH into the Pi | Double-click `ServerSSH.bat` |
