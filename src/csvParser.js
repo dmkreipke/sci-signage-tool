@@ -1,4 +1,5 @@
 const { parse } = require('csv-parse/sync');
+const { readScheduleTime } = require('../public/admin/schedule-time');
 
 const COLUMN_MAP = {
   'QUERYRECID': 'id',
@@ -13,21 +14,6 @@ const KNOWN_LOCATIONS = ['Star Theater Planetarium', 'SCI Live Theater', 'Full F
 // Suggested (not enforced): longer names wrap past two lines on the group schedules display.
 // Keep in step with GROUP_NAME_LIMIT in public/admin/admin.js.
 const GROUP_NAME_LIMIT = 32;
-
-function parseTimeToISO(timeStr) {
-  if (!timeStr) return null;
-  const match = timeStr.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
-  if (!match) return null;
-  let [, hours, minutes, period] = match;
-  hours = parseInt(hours, 10);
-  minutes = parseInt(minutes, 10);
-  if (period.toUpperCase() === 'AM') {
-    if (hours === 12) hours = 0;
-  } else {
-    if (hours !== 12) hours += 12;
-  }
-  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
-}
 
 function scrubGroupName(name) {
   if (!name) return '';
@@ -84,11 +70,13 @@ function parseCSV(buffer) {
 
     row.groupName = scrubGroupName(row.groupName);
 
-    const startTimeISO = parseTimeToISO(row.startTime);
-    if (!startTimeISO) {
-      warnings.push({ rowIndex: i, id: row.id, issue: `Invalid time format: "${row.startTime}"` });
+    const start = readScheduleTime(row.startTime);
+    if (start.problem) {
+      warnings.push({ rowIndex: rows.length, id: row.id, issue: `Invalid time format: "${row.startTime}"` });
+    } else {
+      row.startTime = start.time;
     }
-    row.startTimeISO = startTimeISO || '';
+    row.startTimeISO = start.iso || '';
 
     if (!row.location) {
       warnings.push({ rowIndex: i, id: row.id, issue: 'Missing location' });
@@ -108,4 +96,4 @@ function parseCSV(buffer) {
   return { rows, warnings };
 }
 
-module.exports = { parseCSV, parseTimeToISO };
+module.exports = { parseCSV };

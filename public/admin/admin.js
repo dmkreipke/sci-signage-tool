@@ -4,19 +4,27 @@ let rowOriginals = new WeakMap();   // row -> its values as last loaded or pushe
 const removedRows = new Set();      // crossed out, but still listed until pushed
 const MANAGE_FIELDS = ['startTime', 'programName', 'groupName', 'location'];
 let previewWarnings = [];
+const previewRemoved = new Set();   // crossed out in the upload preview, left out of Publish
+let previewEdited = false;          // typed in or removed something since the file was read
 let sortState = { column: null, ascending: true };
 let previewSortState = { column: null, ascending: true };
 
 // --- Notices (bottom corner) ---
 // Confirmations clear themselves; problems stay until closed.
 const NOTICE_MS = 5000;
-function notify(message, kind = 'error') {
+function dismissErrors(topic) {
+  document.querySelectorAll(`.notice-error[data-topic="${topic}"]`).forEach(n => n.remove());
+}
+
+// `topic` ties an error to what caused it, so trying again or cancelling clears it.
+function notify(message, kind = 'error', topic = '') {
   const list = document.getElementById('notices');
   [...list.children].forEach(n => { if (n.dataset.message === message) n.remove(); });
 
   const note = document.createElement('div');
   note.className = `notice notice-${kind}`;
   note.dataset.message = message;
+  note.dataset.topic = topic;
   if (kind === 'error') note.setAttribute('role', 'alert');
   const text = document.createElement('span');
   text.textContent = message;
@@ -264,6 +272,145 @@ function manageRowsDirty() {
   return countManageChanges() > 0;
 }
 
+// --- Start times ---
+// A time the signs can't read blocks Push / Publish until it is fixed.
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+function paintTimeCell(tr, text, ignore) {
+  const control = tr.querySelector('[data-field="startTime"]');
+  const cell = control.closest('td');
+  const problem = ignore ? '' : readScheduleTime(text).problem || '';
+  let note = cell.querySelector('.time-problem');
+  if (!note) {
+    note = document.createElement('div');
+    note.className = 'time-problem';
+    note.id = `${tr.parentElement.id}-time-${tr.dataset.index ?? tr.dataset.manageIndex}`;
+    control.setAttribute('aria-describedby', note.id);
+    cell.appendChild(note);
+  }
+  note.textContent = problem;
+  cell.classList.toggle('bad-time', !!problem);
+  control.setAttribute('aria-invalid', String(!!problem));
+}
+
+// Rewrite readable times the one way the signs show them ("2pm" becomes "2:00 PM").
+function tidyRowTime(row) {
+  const start = readScheduleTime(row.startTime);
+  if (start.problem) return;
+  row.startTime = start.time;
+  row.startTimeISO = start.iso;
+}
+
+const countBadTimes = rows => rows.filter(r => readScheduleTime(r.startTime).problem).length;
+
+// A blocked button says what to fix instead of what it normally does.
+function paintBlockableButton(button, bad, verb, label, tooltip) {
+  button.classList.toggle('btn-blocked', bad > 0);
+  button.textContent = bad ? `Fix ${plural(bad, 'time')} to ${verb}` : label;
+  button.setAttribute('data-tooltip', bad ? 'Go to the first time that needs fixing' : tooltip);
+}
+
+function jumpToBadTime(body) {
+  const control = body.querySelector('.bad-time [data-field="startTime"]');
+  if (!control) return;
+  const tr = control.closest('tr');
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  control.focus({ preventScroll: true });
+  tr.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
+  tr.classList.add('row-flash');
+  setTimeout(() => tr.classList.remove('row-flash'), 1500);
+}
+
+// --- Form errors: a red field with the reason under it ---
+let fieldProblemCount = 0;
+
+function setFieldError(control, text) {
+  const field = control.closest('.ps-field');
+  let note = field.querySelector('.field-problem');
+  if (!note) {
+    note = document.createElement('span');
+    note.className = 'field-problem';
+    note.id = `field-problem-${++fieldProblemCount}`;
+    note.setAttribute('aria-hidden', 'true');   // read once, as the field's description
+    field.appendChild(note);
+  }
+  note.textContent = text;
+  control.setAttribute('aria-invalid', 'true');
+  control.setAttribute('aria-describedby', note.id);
+}
+
+function clearFieldError(control) {
+  control.closest('.ps-field').querySelector('.field-problem')?.remove();
+  control.removeAttribute('aria-invalid');
+  control.removeAttribute('aria-describedby');
+}
+
+// `problems` returns [control, reason] pairs. Returns true when the form can be saved;
+// otherwise marks the fields and goes to the first one.
+function checkForm(form, problems) {
+  const found = problems().sort((a, b) =>
+    (a[0].compareDocumentPosition(b[0]) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+  form.querySelectorAll('[aria-invalid]').forEach(clearFieldError);
+  found.forEach(([control, text]) => setFieldError(control, text));
+  form._problems = found.length ? problems : null;
+  if (!found.length) return true;
+  const first = found[0][0];
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  first.focus({ preventScroll: true });
+  first.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
+  return false;
+}
+
+// A marked field clears as soon as it is put right.
+document.addEventListener('input', e => {
+  let form = e.target;
+  while (form && !form._problems) form = form.parentElement;
+  if (!form) return;
+  const still = new Map(form._problems());
+  form.querySelectorAll('[aria-invalid]').forEach(control =>
+    (still.has(control) ? setFieldError(control, still.get(control)) : clearFieldError(control)));
+});
+
+const blankFields = (root, attr, fields) => fields
+  .map(([name, text]) => [root.querySelector(`[${attr}="${name}"]`), text])
+  .filter(([control]) => !control.value.trim());
+
+// These mirror the server's rules in publicSignageStore.js.
+const manualProblems = card => blankFields(card, 'data-psf', [
+  ['date', 'Enter a date'], ['startTime', 'Enter a time'], ['endTime', 'Enter a time'],
+  ['title', 'Enter a title'], ['location', 'Enter a location'],
+]);
+
+const specialProblems = card => blankFields(card, 'data-pssf', [['title', 'Enter a title']]);
+
+function eveningProblems(editor) {
+  const head = name => editor.querySelector(`[data-pse="${name}"]`);
+  const found = blankFields(editor, 'data-pse', [
+    ['name', 'Enter a name'], ['date', 'Enter a date'], ['switchAt', 'Enter a time'], ['endsAt', 'Enter a time'],
+  ]);
+  const from = head('switchAt').value;
+  const to = head('endsAt').value;
+  if (from && to && to <= from) found.push([head('endsAt'), 'Must be after the switch time']);
+  const clash = psEveningList.find(ev => ev.date === head('date').value && ev.id !== psEveningDraft?.id);
+  if (clash) found.push([head('date'), `“${clash.name}” is already on this date`]);
+  editor.querySelectorAll('[data-pse-index]').forEach(row => {
+    found.push(...blankFields(row, 'data-psep', [
+      ['startTime', 'Enter a time'], ['endTime', 'Enter a time'], ['title', 'Enter a title'], ['location', 'Enter a location'],
+    ]));
+    const start = row.querySelector('[data-psep="startTime"]').value;
+    const end = row.querySelector('[data-psep="endTime"]');
+    if (start && end.value && end.value <= start) found.push([end, 'Must be after the start time']);
+  });
+  return found;
+}
+
+function eveningCopyProblems(row) {
+  const input = row.querySelector('[data-pse-copy-date]');
+  if (!input.value) return [[input, 'Enter a date']];
+  const clash = psEveningList.find(ev => ev.date === input.value);
+  return clash ? [[input, `“${clash.name}” is already on this date`]] : [];
+}
+
 // --- Tabs ---
 const TAB_KEY = 'sci-admin-active-tab';
 const tabPanels = {
@@ -326,6 +473,8 @@ async function uploadFile(file) {
     if (!res.ok) throw new Error(data.error || 'Upload failed');
     parsedRows = data.rows;
     previewWarnings = data.warnings || [];
+    previewRemoved.clear();
+    previewEdited = false;
     previewSortState = { column: null, ascending: true };
     renderPreview(data.rows, data.warnings);
     updatePreviewSortIndicators(null);
@@ -340,25 +489,34 @@ async function uploadFile(file) {
 }
 
 // --- Preview/Edit state ---
+function previewRows() {
+  return parsedRows.filter(r => !previewRemoved.has(r));
+}
+
+function renderPreviewWarnings(allWarnings) {
+  const warnings = allWarnings.filter(w => !previewRemoved.has(parsedRows[w.rowIndex]));
+  const warningCount = document.getElementById('warning-count');
+  const warningsPanel = document.getElementById('warnings-panel');
+  warningsPanel.hidden = warnings.length === 0;
+  warningCount.textContent = warnings.length ? plural(warnings.length, 'warning') : '';
+  warningsPanel.innerHTML = warnings.length === 0 ? '' : `<strong>Warnings — please review before publishing:</strong><ul>${
+    warnings.map(w => `<li>Row ${w.rowIndex + 1} (ID ${w.id}): ${esc(w.issue)}</li>`).join('')
+  }</ul>`;
+}
+
+function updatePublishButton() {
+  paintBlockableButton(document.getElementById('btn-publish'), countBadTimes(previewRows()),
+    'publish', 'Publish to Displays', 'Send the current schedule to all display screens');
+}
+
 function renderPreview(rows, warnings) {
   const body = document.getElementById('preview-body');
   const rowCount = document.getElementById('row-count');
-  const warningCount = document.getElementById('warning-count');
-  const warningsPanel = document.getElementById('warnings-panel');
 
-  rowCount.textContent = `${rows.length} rows`;
+  rowCount.textContent = plural(previewRows().length, 'row');
+  renderPreviewWarnings(warnings);
 
   const warnSet = new Set(warnings.map(w => w.rowIndex));
-  if (warnings.length > 0) {
-    warningCount.textContent = `${warnings.length} warning${warnings.length > 1 ? 's' : ''}`;
-    warningsPanel.hidden = false;
-    warningsPanel.innerHTML = `<strong>Warnings — please review before publishing:</strong><ul>${
-      warnings.map(w => `<li>Row ${w.rowIndex + 1} (ID ${w.id}): ${esc(w.issue)}</li>`).join('')
-    }</ul>`;
-  } else {
-    warningCount.textContent = '';
-    warningsPanel.hidden = true;
-  }
 
   const sortedRows = rows.map((row, i) => ({ row, i }));
   if (previewSortState.column) {
@@ -380,14 +538,28 @@ function renderPreview(rows, warnings) {
 
   body.innerHTML = sortedRows.map(({ row, i }) => `
     <tr class="${warnSet.has(i) ? 'warn-row' : ''}" data-index="${i}">
-      <td contenteditable="true" data-field="startTime">${esc(row.startTime)}</td>
+      <td class="time-cell"><div contenteditable="true" data-field="startTime">${esc(row.startTime)}</div></td>
       <td><input data-field="programName" list="gs-programs" value="${esc(row.programName)}"></td>
       ${groupNameCell(row.groupName)}
       <td class="${!row.location ? 'warn-cell' : ''}"><input data-field="location" list="gs-locations" value="${esc(row.location)}"></td>
-      <td><button class="btn-row-remove" data-remove-index="${i}" data-tooltip="Remove this row" aria-label="Remove this row">×</button></td>
+      <td class="row-actions">${previewRemoved.has(row)
+        ? `<button class="btn-row-undo" data-restore-index="${i}">Undo</button>`
+        : `<button class="btn-row-remove" data-remove-index="${i}" data-tooltip="Remove this row" aria-label="Remove this row">×</button>`}</td>
     </tr>
   `).join('');
+  body.querySelectorAll('tr').forEach(tr => {
+    const row = parsedRows[tr.dataset.index];
+    const removed = previewRemoved.has(row);
+    paintTimeCell(tr, row.startTime, removed);
+    if (!removed) return;
+    tr.classList.add('row-removed');
+    tr.querySelectorAll('input[data-field]').forEach(el => { el.disabled = true; });
+    tr.querySelector('[contenteditable]').contentEditable = 'false';
+    tr.querySelector('.btn-row-undo').setAttribute('aria-label',
+      `Undo removing ${[row.startTime, row.programName].filter(Boolean).join(' ') || 'blank row'}`);
+  });
   labelRowControls(body);
+  updatePublishButton();
 }
 
 // Preview table header sort
@@ -424,25 +596,55 @@ document.getElementById('preview-body').addEventListener('input', e => {
   const index = parseInt(tr.dataset.index, 10);
   const value = target.tagName === 'INPUT' ? target.value : target.textContent;
   parsedRows[index][target.dataset.field] = value.trim();
+  previewEdited = true;
+  if (target.dataset.field === 'startTime') {
+    paintTimeCell(tr, parsedRows[index].startTime);
+    updatePublishButton();
+  }
+});
+
+document.getElementById('preview-body').addEventListener('focusout', e => {
+  const target = e.target.closest('[data-field="startTime"]');
+  const tr = target?.closest('tr[data-index]');
+  if (!tr) return;
+  const index = parseInt(tr.dataset.index, 10);
+  const row = parsedRows[index];
+  if (!row || readScheduleTime(row.startTime).problem) return;
+  tidyRowTime(row);
+  target.textContent = row.startTime;
+  // The upload's warning about this time no longer applies.
+  previewWarnings = previewWarnings.filter(w => !(w.rowIndex === index && w.issue.startsWith('Invalid time')));
+  renderPreviewWarnings(previewWarnings);
+  tr.classList.toggle('warn-row', previewWarnings.some(w => w.rowIndex === index));
 });
 
 document.getElementById('preview-body').addEventListener('click', e => {
-  const btn = e.target.closest('button[data-remove-index]');
+  const btn = e.target.closest('button[data-remove-index], button[data-restore-index]');
   if (!btn) return;
-  const index = parseInt(btn.dataset.removeIndex, 10);
-  parsedRows.splice(index, 1);
-  previewWarnings = previewWarnings
-    .filter(w => w.rowIndex !== index)
-    .map(w => w.rowIndex > index ? { ...w, rowIndex: w.rowIndex - 1 } : w);
+  const index = parseInt(btn.closest('tr').dataset.index, 10);
+  if (btn.hasAttribute('data-restore-index')) previewRemoved.delete(parsedRows[index]);
+  else previewRemoved.add(parsedRows[index]);
+  previewEdited = true;
   renderPreview(parsedRows, previewWarnings);
+  document.querySelector(`#preview-body tr[data-index="${index}"] button`)?.focus();
 });
 
-document.getElementById('btn-reset').addEventListener('click', () => showState('upload'));
+document.getElementById('btn-reset').addEventListener('click', () => {
+  if (previewEdited && !confirm('Discard your changes to this file? Nothing has been published yet.')) return;
+  previewEdited = false;
+  showState('upload');
+});
 
 document.getElementById('btn-publish').addEventListener('click', () => {
-  const count = parsedRows.length;
+  if (countBadTimes(previewRows())) { jumpToBadTime(document.getElementById('preview-body')); return; }
+  previewRows().forEach(tidyRowTime);
+  const count = previewRows().length;
   document.getElementById('confirm-msg').textContent =
-    `You are about to publish ${count} row${count !== 1 ? 's' : ''}. All displays will update on their next refresh.`;
+    `This replaces the schedule now on the displays with ${plural(count, 'row')}.`;
+  const unpushed = countManageChanges();
+  const warning = document.getElementById('confirm-warning');
+  warning.hidden = !unpushed;
+  warning.textContent = unpushed ? `${plural(unpushed, 'change')} you haven't pushed will be lost.` : '';
   showState('confirm');
 });
 
@@ -463,12 +665,13 @@ document.addEventListener('keydown', e => {
 });
 
 document.getElementById('btn-confirm').addEventListener('click', async () => {
+  dismissErrors('schedule');
   spinner.hidden = false;
   try {
     const res = await fetch('/api/schedule/publish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rows: parsedRows, mode: 'replace' }),
+      body: JSON.stringify({ rows: previewRows(), mode: 'replace' }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Publish failed');
@@ -482,7 +685,7 @@ document.getElementById('btn-confirm').addEventListener('click', async () => {
       `${data.count} rows published at ${new Date(data.publishedAt).toLocaleTimeString()}.`;
     showState('published');
   } catch (err) {
-    notify(`Publish failed: ${err.message}`);
+    notify(`Publish failed: ${err.message}`, 'error', 'schedule');
     showState('preview');
   } finally {
     spinner.hidden = true;
@@ -552,14 +755,18 @@ async function loadManage() {
   }
 }
 
+function pushableRows() {
+  return managedRows.filter(r => !removedRows.has(r));
+}
+
 function updateManageToolbar() {
   const changes = countManageChanges();
-  const live = managedRows.length - removedRows.size;
-  const plural = changes === 1 ? 'change' : 'changes';
-  document.getElementById('manage-row-count').textContent = `${live} row${live !== 1 ? 's' : ''}`;
-  document.getElementById('manage-change-count').textContent = changes ? `${changes} unsaved ${plural}` : '';
+  const live = pushableRows();
+  document.getElementById('manage-row-count').textContent = plural(live.length, 'row');
+  document.getElementById('manage-change-count').textContent = changes ? `${changes} unsaved ${changes === 1 ? 'change' : 'changes'}` : '';
   document.getElementById('btn-manage-discard').hidden = !changes;
-  document.getElementById('btn-manage-save').textContent = changes ? `Push ${changes} ${plural}` : 'Push changes';
+  paintBlockableButton(document.getElementById('btn-manage-save'), countBadTimes(live), 'push',
+    changes ? `Push ${plural(changes, 'change')}` : 'Push changes', 'Save changes and push to display screens');
 }
 
 // Mark a row as edited, added or removed without re-rendering it, so typing keeps its cursor.
@@ -584,6 +791,8 @@ function paintManageRow(tr, row) {
     if (control.tagName === 'INPUT') control.disabled = locked;
     else if (control.contentEditable !== String(!locked)) control.contentEditable = String(!locked);
   });
+
+  paintTimeCell(tr, row.startTime, state === 'removed');
 
   const undo = tr.querySelector('.btn-row-undo');
   undo.hidden = state !== 'edited' && state !== 'removed';
@@ -671,6 +880,18 @@ document.getElementById('manage-body').addEventListener('input', e => {
   updateManageToolbar();
 });
 
+document.getElementById('manage-body').addEventListener('focusout', e => {
+  const target = e.target.closest('[data-field="startTime"]');
+  const tr = target?.closest('tr[data-manage-index]');
+  if (!tr) return;
+  const row = managedRows[tr.dataset.manageIndex];
+  if (!row || rowState(row) === 'clean' || readScheduleTime(row.startTime).problem) return;
+  tidyRowTime(row);
+  target.textContent = row.startTime;
+  paintManageRow(tr, row);
+  updateManageToolbar();
+});
+
 document.getElementById('manage-body').addEventListener('click', e => {
   const btn = e.target.closest('button[data-remove-index], button[data-undo-index]');
   if (!btn) return;
@@ -702,9 +923,12 @@ document.getElementById('btn-manage-discard').addEventListener('click', () => {
 });
 
 document.getElementById('btn-manage-save').addEventListener('click', async () => {
+  const rows = pushableRows();
+  if (countBadTimes(rows)) { jumpToBadTime(document.getElementById('manage-body')); return; }
+  rows.forEach(tidyRowTime);
+  dismissErrors('schedule');
   spinner.hidden = false;
   try {
-    const rows = managedRows.filter(r => !removedRows.has(r));
     const res = await fetch('/api/schedule/publish', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -722,7 +946,7 @@ document.getElementById('btn-manage-save').addEventListener('click', async () =>
       `Saved at ${new Date(data.publishedAt).toLocaleTimeString()}`;
     notify(`Saved. ${data.count} rows are now live.`, 'success');
   } catch (err) {
-    notify(`Save failed: ${err.message}`);
+    notify(`Save failed: ${err.message}`, 'error', 'schedule');
   } finally {
     spinner.hidden = true;
   }
@@ -761,6 +985,7 @@ document.getElementById('btn-gs-save-lists').addEventListener('click', async () 
   };
   const status = document.getElementById('gs-lists-status');
   status.textContent = '';
+  dismissErrors('btn-gs-save-lists');
   spinner.hidden = false;
   try {
     const res = await fetch('/api/schedule/lists', {
@@ -774,7 +999,7 @@ document.getElementById('btn-gs-save-lists').addEventListener('click', async () 
     renderGsDatalists(data);
     status.textContent = `Saved ${new Date(data.publishedAt).toLocaleTimeString()}`;
   } catch (err) {
-    notify(`Save failed: ${err.message}`);
+    notify(`Save failed: ${err.message}`, 'error', 'btn-gs-save-lists');
   } finally {
     spinner.hidden = true;
   }
@@ -947,7 +1172,10 @@ function renderPsTodayTable(data) {
   renderPsTonight();
 }
 
+let psLastScrape = null;
+
 function renderPsScrapeStatus(scrape) {
+  psLastScrape = scrape;
   const el = document.getElementById('ps-scrape-status');
   if (!scrape) { el.textContent = ''; return; }
   const parts = [scrape.lastSuccessAt
@@ -961,6 +1189,14 @@ function renderPsScrapeStatus(scrape) {
     ? 'var(--accent-gold)' : 'var(--text-secondary)';
 }
 
+setInterval(async () => {
+  if (document.hidden || !tabPanels.public.classList.contains('active')) return;
+  try {
+    psLastScrape = (await (await fetch('/api/public-signage/today')).json()).scrape;
+  } catch { /* server unreachable: the age below still counts up */ }
+  renderPsScrapeStatus(psLastScrape);
+}, 15 * 1000);
+
 function renderPsManualList() {
   const list = document.getElementById('ps-manual-list');
   if (psManualLocal.length === 0) {
@@ -971,7 +1207,7 @@ function renderPsManualList() {
     if (a.date !== b.date) return a.date.localeCompare(b.date);
     return (a.startTime || '').localeCompare(b.startTime || '');
   });
-  list.innerHTML = sorted.map(ev => {
+  const card = ev => {
     const idx = psManualLocal.indexOf(ev);
     const cls = ev._new ? 'ps-new' : (ev._dirty ? 'ps-dirty' : '');
     return `
@@ -1009,7 +1245,18 @@ function renderPsManualList() {
         </div>
       </div>
     `;
-  }).join('');
+  };
+
+  // Saved events from earlier days fold away; anything unsaved always stays in view.
+  const isPast = ev => !ev._new && !ev._dirty && Boolean(psTodayISO) && ev.date < psTodayISO;
+  const current = sorted.filter(ev => !isPast(ev));
+  const past = sorted.filter(isPast).reverse();
+  const pastOpen = !!list.querySelector('details[open]');
+  let html = current.map(card).join('') || '<div class="ps-empty">No upcoming manual events.</div>';
+  if (past.length) {
+    html += `<details class="ps-evening-past ps-manual-past"${pastOpen ? ' open' : ''}><summary>Past events (${past.length})</summary>${past.map(card).join('')}</details>`;
+  }
+  list.innerHTML = html;
 }
 
 function fillPsConfigForm(config, justSaved = []) {
@@ -1123,6 +1370,10 @@ document.getElementById('btn-ps-add-manual').addEventListener('click', () => {
     _dirty: true,
   });
   renderPsManualList();
+  const added = document.querySelector('#ps-manual-list [data-ps-index="0"]');
+  added.querySelector('[data-psf="startTime"]').focus({ preventScroll: true });
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  added.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
 });
 
 function handlePsManualFieldChange(e) {
@@ -1154,6 +1405,8 @@ document.getElementById('ps-manual-list').addEventListener('click', async e => {
   const cancelBtn = e.target.closest('[data-ps-cancel]');
   const deleteBtn = e.target.closest('[data-ps-delete]');
 
+  if (cancelBtn || deleteBtn || saveBtn) dismissErrors('manual');
+
   if (cancelBtn) {
     const idx = parseInt(cancelBtn.dataset.psCancel, 10);
     psManualLocal.splice(idx, 1);
@@ -1174,9 +1427,10 @@ document.getElementById('ps-manual-list').addEventListener('click', async e => {
       }
       psManualLocal.splice(idx, 1);
       renderPsManualList();
+      notify('Event deleted.', 'success');
       await refreshPsTodayView();
     } catch (err) {
-      notify(`Delete failed: ${err.message}`);
+      notify(`Delete failed: ${err.message}`, 'error', 'manual');
     } finally {
       spinner.hidden = true;
     }
@@ -1184,6 +1438,8 @@ document.getElementById('ps-manual-list').addEventListener('click', async e => {
   }
 
   if (saveBtn) {
+    const card = saveBtn.closest('[data-ps-index]');
+    if (!checkForm(card, () => manualProblems(card))) return;
     const idx = parseInt(saveBtn.dataset.psSave, 10);
     const ev = psManualLocal[idx];
     spinner.hidden = false;
@@ -1215,9 +1471,10 @@ document.getElementById('ps-manual-list').addEventListener('click', async e => {
       }
       psManualLocal[idx] = { ...data, _dirty: false, _new: false };
       renderPsManualList();
+      notify('Event saved.', 'success');
       await refreshPsTodayView();
     } catch (err) {
-      notify(`Save failed: ${err.message}`);
+      notify(`Save failed: ${err.message}`, 'error', 'manual');
     } finally {
       spinner.hidden = true;
     }
@@ -1490,6 +1747,8 @@ document.getElementById('ps-special-list').addEventListener('click', async e => 
   const undoBtn = e.target.closest('[data-ps-special-undo]');
   const saveBtn = e.target.closest('[data-ps-special-save]');
 
+  if (undoBtn || cancelBtn || deleteBtn || duplicateBtn || toggleHideBtn || saveBtn) dismissErrors('special');
+
   if (undoBtn) {
     const idx = parseInt(undoBtn.dataset.psSpecialUndo, 10);
     const ev = psSpecialLocal[idx];
@@ -1510,8 +1769,9 @@ document.getElementById('ps-special-list').addEventListener('click', async e => 
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       psSpecialLocal.splice(idx + 1, 0, attachPsSpecialSaved({ ...data, _dirty: false, _new: false }));
       renderPsSpecialList();
+      notify('Event duplicated.', 'success');
     } catch (err) {
-      notify(`Duplicate failed: ${err.message}`);
+      notify(`Duplicate failed: ${err.message}`, 'error', 'special');
     } finally {
       spinner.hidden = true;
     }
@@ -1534,8 +1794,9 @@ document.getElementById('ps-special-list').addEventListener('click', async e => 
         ? Object.assign(ev, { hidden: fresh.hidden, _saved: fresh._saved })
         : fresh;
       renderPsSpecialList();
+      notify(newHidden ? 'Hidden from the displays.' : 'Showing on the displays.', 'success');
     } catch (err) {
-      notify(`Toggle failed: ${err.message}`);
+      notify(`Toggle failed: ${err.message}`, 'error', 'special');
     } finally {
       spinner.hidden = true;
     }
@@ -1579,8 +1840,9 @@ document.getElementById('ps-special-list').addEventListener('click', async e => 
       }
       psSpecialLocal.splice(idx, 1);
       renderPsSpecialList();
+      notify('Event deleted.', 'success');
     } catch (err) {
-      notify(`Delete failed: ${err.message}`);
+      notify(`Delete failed: ${err.message}`, 'error', 'special');
     } finally {
       spinner.hidden = true;
     }
@@ -1588,12 +1850,10 @@ document.getElementById('ps-special-list').addEventListener('click', async e => 
   }
 
   if (saveBtn) {
+    const card = saveBtn.closest('[data-ps-special-index]');
+    if (!checkForm(card, () => specialProblems(card))) return;
     const idx = parseInt(saveBtn.dataset.psSpecialSave, 10);
     const ev = psSpecialLocal[idx];
-    if (!ev.title || !ev.title.trim()) {
-      notify('Title is required.');
-      return;
-    }
     spinner.hidden = false;
     try {
       const formData = new FormData();
@@ -1621,8 +1881,9 @@ document.getElementById('ps-special-list').addEventListener('click', async e => 
       if (ev._pendingImagePreviewUrl) URL.revokeObjectURL(ev._pendingImagePreviewUrl);
       psSpecialLocal[idx] = attachPsSpecialSaved({ ...data, _dirty: false, _new: false });
       renderPsSpecialList();
+      notify('Event saved.', 'success');
     } catch (err) {
-      notify(`Save failed: ${err.message}`);
+      notify(`Save failed: ${err.message}`, 'error', 'special');
     } finally {
       spinner.hidden = true;
     }
@@ -1651,6 +1912,7 @@ document.getElementById('btn-ps-save-config').addEventListener('click', async ()
   };
   const status = document.getElementById('ps-config-status');
   status.textContent = '';
+  dismissErrors('btn-ps-save-config');
   spinner.hidden = false;
   try {
     const res = await fetch('/api/public-signage/config', {
@@ -1665,7 +1927,7 @@ document.getElementById('btn-ps-save-config').addEventListener('click', async ()
     document.getElementById('ps-config-dirty').hidden = true;
     status.textContent = `Saved ${new Date(data.publishedAt).toLocaleTimeString()}`;
   } catch (err) {
-    notify(`Save failed: ${err.message}`);
+    notify(`Save failed: ${err.message}`, 'error', 'btn-ps-save-config');
   } finally {
     spinner.hidden = true;
   }
@@ -1686,6 +1948,7 @@ document.getElementById('btn-ps-save-closing').addEventListener('click', async (
   const payload = { closingTime: input.value };
   const status = document.getElementById('ps-closing-status');
   status.textContent = '';
+  dismissErrors('btn-ps-save-closing');
   spinner.hidden = false;
   try {
     const res = await fetch('/api/public-signage/config', {
@@ -1699,7 +1962,7 @@ document.getElementById('btn-ps-save-closing').addEventListener('click', async (
     document.getElementById('ps-closing-dirty').hidden = true;
     status.textContent = `Saved ${new Date(data.publishedAt).toLocaleTimeString()}`;
   } catch (err) {
-    notify(`Save failed: ${err.message}`);
+    notify(`Save failed: ${err.message}`, 'error', 'btn-ps-save-closing');
   } finally {
     spinner.hidden = true;
   }
@@ -1734,6 +1997,7 @@ document.getElementById('btn-ps-save-lists').addEventListener('click', async () 
   };
   const status = document.getElementById('ps-lists-status');
   status.textContent = '';
+  dismissErrors('btn-ps-save-lists');
   spinner.hidden = false;
   try {
     const res = await fetch('/api/public-signage/config', {
@@ -1747,7 +2011,7 @@ document.getElementById('btn-ps-save-lists').addEventListener('click', async () 
     fillPsConfigForm(data.config, PS_LIST_IDS);
     status.textContent = `Saved ${new Date(data.publishedAt).toLocaleTimeString()}`;
   } catch (err) {
-    notify(`Save failed: ${err.message}`);
+    notify(`Save failed: ${err.message}`, 'error', 'btn-ps-save-lists');
   } finally {
     spinner.hidden = true;
   }
@@ -1810,6 +2074,7 @@ document.getElementById('btn-ps-save-lists').addEventListener('click', async () 
     renderPsSpecialList();
 
     const ids = psSpecialLocal.filter(ev => !ev._new).map(ev => ev.id);
+    dismissErrors('special');
     try {
       const res = await fetch('/api/public-signage/special/order', {
         method: 'PUT',
@@ -1820,8 +2085,9 @@ document.getElementById('btn-ps-save-lists').addEventListener('click', async () 
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error || `HTTP ${res.status}`);
       }
+      notify('Order saved.', 'success');
     } catch (err) {
-      notify(`Reorder failed: ${err.message}. Reloading from server.`);
+      notify(`Reorder failed: ${err.message}. Reloading from server.`, 'error', 'special');
       loadPublicSignage();
     }
   });
@@ -1969,7 +2235,9 @@ async function psReloadEvening() {
 
 document.getElementById('btn-ps-add-evening').addEventListener('click', () => {
   if (!psDiscardEveningDraft()) return;
-  psEveningDraft = { id: null, name: '', date: psTodayISO, switchAt: '', endsAt: '', programs: [psBlankProgram()] };
+  let date = psTodayISO;   // one evening event per day, so start on the first free one
+  while (psEveningList.some(ev => ev.date === date)) date = psAddDays(date, 1);
+  psEveningDraft = { id: null, name: '', date, switchAt: '', endsAt: '', programs: [psBlankProgram()] };
   renderPsEveningList();
 });
 
@@ -1990,6 +2258,15 @@ document.getElementById('ps-evening-list').addEventListener('click', async e => 
   const card = btn.closest('[data-pse-id]');
   const id = card ? card.dataset.pseId : null;
   const url = id ? `/api/public-signage/evening/${encodeURIComponent(id)}` : null;
+  if (['save', 'cancel', 'edit', 'copy-confirm', 'copy-cancel', 'delete'].includes(action)) dismissErrors('evening');
+  if (action === 'save') {
+    const editor = btn.closest('.ps-evening-editor');
+    if (!checkForm(editor, () => eveningProblems(editor))) return;
+  }
+  if (action === 'copy-confirm') {
+    const row = btn.closest('.ps-evening-copy');
+    if (!checkForm(row, () => eveningCopyProblems(row))) return;
+  }
 
   if (action === 'add-program') {
     const last = psEveningDraft.programs[psEveningDraft.programs.length - 1];
@@ -2020,18 +2297,21 @@ document.getElementById('ps-evening-list').addEventListener('click', async e => 
         );
         psEveningDraft = null;
         psEveningDirty = false;
+        notify('Evening event saved.', 'success');
       } else if (action === 'copy-confirm') {
         const date = card.querySelector('[data-pse-copy-date]').value;
         await psEveningRequest(`${url}/copy`, 'POST', { date });
         psEveningCopyId = null;
+        notify(`Copied to ${psDateLabel(date)}.`, 'success');
       } else if (action === 'delete') {
         const ev = psEveningList.find(x => x.id === id);
         if (!confirm(`Delete "${ev.name}" on ${psDateLabel(ev.date)}? This cannot be undone.`)) return;
         await psEveningRequest(url, 'DELETE');
+        notify('Evening event deleted.', 'success');
       }
       await psReloadEvening();
     } catch (err) {
-      notify(`Evening event: ${err.message}`);
+      notify(`Evening event: ${err.message}`, 'error', 'evening');
     } finally {
       spinner.hidden = true;
     }
@@ -2112,11 +2392,14 @@ setInterval(renderPsTonight, 30 * 1000);   // the banner's wording follows the c
 const psJumpNav = document.querySelector('.ps-jump');
 const psJumpButtons = [...psJumpNav.querySelectorAll('[data-jump]')];
 
+function psScrollTo(top) {
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  window.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' });
+}
+
 function psJumpTo(el) {
   if (!el) return;
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const top = el.getBoundingClientRect().top + window.scrollY - psJumpNav.offsetHeight - 8;
-  window.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' });
+  psScrollTo(el.getBoundingClientRect().top + window.scrollY - psJumpNav.offsetHeight - 8);
 }
 
 function psMarkJump() {
@@ -2135,6 +2418,8 @@ window.addEventListener('scroll', psMarkJump, { passive: true });
 psJumpNav.addEventListener('click', e => {
   const btn = e.target.closest('[data-jump]');
   if (!btn) return;
+  // Today means the very top, so the header and tonight's banner are in view too.
+  if (btn.dataset.jump === 'ps-sec-today') { psScrollTo(0); return; }
   const target = document.getElementById(btn.dataset.jump);
   if (target.tagName === 'DETAILS') target.open = true;
   psJumpTo(target);

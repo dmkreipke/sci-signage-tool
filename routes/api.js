@@ -1,6 +1,7 @@
 const express = require('express');
 const multer = require('multer');
-const { parseCSV, parseTimeToISO } = require('../src/csvParser');
+const { parseCSV } = require('../src/csvParser');
+const { readScheduleTime } = require('../public/admin/schedule-time');
 const store = require('../src/scheduleStore');
 const { filterAndMerge } = require('../src/displayFilter');
 const scraper = require('../src/publicScheduleScraper');
@@ -26,10 +27,21 @@ router.post('/schedule/upload', upload.single('file'), (req, res) => {
 router.post('/schedule/publish', (req, res) => {
   const { rows, publishedBy, mode } = req.body;
   if (!Array.isArray(rows)) return res.status(400).json({ error: 'rows must be an array' });
-  const normalized = rows.map(row => ({
-    ...row,
-    startTimeISO: parseTimeToISO(row.startTime) || row.startTimeISO || '',
-  }));
+  // A time the server can't read would show one way on the signs and sort another, so refuse it.
+  const unreadable = [];
+  const normalized = rows.map(row => {
+    const start = readScheduleTime(row.startTime);
+    if (start.problem) {
+      const who = [row.programName, row.groupName].filter(Boolean).join(', ') || 'blank row';
+      unreadable.push(`"${row.startTime || ''}" (${who})`);
+      return row;
+    }
+    return { ...row, startTime: start.time, startTimeISO: start.iso };
+  });
+  if (unreadable.length) {
+    const more = unreadable.length > 3 ? ` and ${unreadable.length - 3} more` : '';
+    return res.status(400).json({ error: `Check these times: ${unreadable.slice(0, 3).join('; ')}${more}` });
+  }
   const data = store.write(normalized, publishedBy || 'admin');
   const lists = mode === 'replace'
     ? scheduleListsStore.replaceFromRows(normalized)

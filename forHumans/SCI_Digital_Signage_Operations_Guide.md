@@ -71,8 +71,12 @@ The schedule on group-facing screens is driven by a CSV exported from the bookin
 1. Export the daily itinerary CSV from the booking system.
 2. Open the Admin Portal and confirm you're on the **Group Schedules** tab.
 3. Drag and drop the CSV onto the upload zone, or click to browse.
-4. Review the preview table — you can edit cells or remove rows before publishing.
-5. Click **Publish**. All group-facing displays update within seconds.
+4. Review the preview table — you can edit cells or remove rows before publishing. A row removed with × is crossed out and left off; click **Undo** to bring it back.
+5. Click **Publish to Displays**. The window that opens confirms the file will replace the schedule on the displays, and warns you if edits you haven't pushed will be lost. All group-facing displays update within seconds.
+
+**Upload new file** starts over. If you have edited the preview, it asks before discarding those changes.
+
+**Start times** must be readable before anything goes to the displays. Type them any of these ways: `10:30 AM`, `10:30am`, `2pm`, `2p` or `14:00`; the page rewrites them as `2:00 PM`. A time such as `1:30` needs **AM** or **PM**. An unreadable or empty time is marked red, and the button changes to **Fix 1 time to publish** (or **to push**); click it to jump to the row.
 
 > If the upload fails, confirm the CSV column headers match the names above exactly, including the backslash separators. Extra columns in the file are ignored.
 
@@ -82,8 +86,10 @@ Click **Manage Current Schedule** to open the inline editor without uploading a 
 - Edit any cell (start time, program, group name, location) directly in the table
 - Add a blank row with **+ Add Row**
 - Remove individual rows with the × button
-- Save changes with **Save**
+- Send changes to the displays with **Push changes**
 - Wipe the entire schedule with **Wipe Schedule** (use with caution — all displays go blank until a new CSV is uploaded)
+
+The row of buttons stays at the top of the window while you scroll a long schedule.
 
 #### Autocomplete Dropdown Lists
 
@@ -101,6 +107,8 @@ This tab manages what appears on the building-wide public-facing display. It has
 
 ![Admin portal — public signage tab](screenshots/admin-public-signage.png)
 *The Public Signage tab. Today's scraped events are listed at the top; manual and special events are managed below.*
+
+If something is missing or wrong when you save a manual, evening or special event, nothing is saved: the field turns red with the reason under it.
 
 #### Today's Events (Scraped from sciowa.org)
 
@@ -120,7 +128,7 @@ Use **+ New evening event** to give one night its own program list. Set the even
 - The ticker text stays the same as daytime.
 - **Preview** shows the event on the sign immediately, whatever the date.
 - **Copy to date** reuses an event and its programs for the next occurrence.
-- One evening event per day, and it cannot run past midnight.
+- One evening event per day, and it cannot run past midnight. A new event starts on the first date that doesn't have one yet.
 
 #### Manual Events
 
@@ -135,7 +143,9 @@ Use **+ Add manual event** to create an event that isn't on the website calendar
 | Category | Controls the color badge on the display |
 | Description | Optional — appears on the "Now Showing" card |
 
-Click **Save event** to commit a new event or **Save changes** to commit edits. Unsaved edits show an *unsaved changes* note next to the buttons so nothing is lost silently.
+Click **Save event** to commit a new event or **Save changes** to commit edits. Unsaved edits show an *unsaved changes* note next to the buttons so nothing is lost silently. A short message confirms each save or delete.
+
+Saved events whose date has passed are tucked under **Past events** below the list. Open it to edit, reuse a date, or delete them.
 
 #### Special Events
 
@@ -159,7 +169,7 @@ Card management:
 
 #### Finding Your Way Around
 
-Buttons at the top of the tab jump to each section and stay in view as you scroll. On the day of an evening event, a banner says when the sign will switch, and **Today's schedule** lists the evening programs after the daytime ones.
+Buttons at the top of the tab jump to each section and stay in view as you scroll. **Today** goes back to the very top of the page. On the day of an evening event, a banner says when the sign will switch, and **Today's schedule** lists the evening programs after the daytime ones.
 
 #### Closing Time
 

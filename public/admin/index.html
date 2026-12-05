@@ -97,8 +97,8 @@
           <span id="warning-count" class="warning-label"></span>
         </div>
         <div class="toolbar-actions">
-          <button id="btn-reset" class="btn-secondary" data-tooltip="Discard changes and upload a new CSV file">Upload new file</button>
-          <button id="btn-publish" class="btn-primary" data-tooltip="Send the current schedule to all display screens">Publish to Displays</button>
+          <button id="btn-reset" class="btn-secondary tooltip-below" data-tooltip="Discard changes and upload a new CSV file">Upload new file</button>
+          <button id="btn-publish" class="btn-primary tooltip-below" data-tooltip="Send the current schedule to all display screens">Publish to Displays</button>
         </div>
       </div>
       <div id="warnings-panel" class="warnings-panel" hidden></div>
@@ -141,6 +141,7 @@
         <strong>Undo</strong> brings a row back. When you're done, click <strong>Push changes</strong> to push
         updates to all displays. Changes appear on the kiosks within 60 seconds.
       </div>
+      <div class="schedule-sheet">
       <div class="toolbar">
         <div class="toolbar-info">
           <span id="manage-row-count"></span>
@@ -148,11 +149,11 @@
           <span id="manage-published-at" style="color:var(--text-secondary);font-size:0.85rem"></span>
         </div>
         <div class="toolbar-actions">
-          <button id="btn-manage-add-row" class="btn-secondary" data-tooltip="Add a blank row to the schedule">+ Add row</button>
-          <button id="btn-manage-upload" class="btn-secondary" data-tooltip="Upload a new CSV to replace this schedule">Upload new file</button>
-          <button id="btn-manage-wipe" class="btn-danger" data-tooltip="Delete all rows and start from scratch">Wipe schedule</button>
-          <button id="btn-manage-discard" class="btn-secondary" data-tooltip="Throw away every change you haven't pushed" hidden>Discard changes</button>
-          <button id="btn-manage-save" class="btn-primary" data-tooltip="Save changes and push to display screens">Push changes</button>
+          <button id="btn-manage-add-row" class="btn-secondary tooltip-below" data-tooltip="Add a blank row to the schedule">+ Add row</button>
+          <button id="btn-manage-upload" class="btn-secondary tooltip-below" data-tooltip="Upload a new CSV to replace this schedule">Upload new file</button>
+          <button id="btn-manage-wipe" class="btn-danger tooltip-below" data-tooltip="Delete all rows and start from scratch">Wipe schedule</button>
+          <button id="btn-manage-discard" class="btn-secondary tooltip-below" data-tooltip="Throw away every change you haven't pushed" hidden>Discard changes</button>
+          <button id="btn-manage-save" class="btn-primary tooltip-below" data-tooltip="Save changes and push to display screens">Push changes</button>
         </div>
       </div>
       <div class="table-scroll">
@@ -168,6 +169,7 @@
           </thead>
           <tbody id="manage-body"></tbody>
         </table>
+      </div>
       </div>
 
       <section class="ps-section">
@@ -401,9 +403,10 @@
 
   <!-- State 3: Confirm (modal overlay, lives outside tab panels) -->
   <div id="state-confirm" class="state">
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-msg">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-msg confirm-warning">
       <h2 id="confirm-title">Publish Schedule?</h2>
       <p id="confirm-msg"></p>
+      <p id="confirm-warning" class="confirm-warning" hidden></p>
       <div class="modal-actions">
         <button id="btn-cancel" class="btn-secondary" data-tooltip="Go back without publishing">Cancel</button>
         <button id="btn-confirm" class="btn-primary" data-tooltip="Confirm and publish to all displays">Yes, publish</button>
@@ -417,6 +420,7 @@
     <div class="spinner"></div>
   </div>
 
+  <script src="schedule-time.js"></script>
   <script src="admin.js"></script>
 </body>
 </html>
