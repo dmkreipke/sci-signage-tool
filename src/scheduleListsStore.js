@@ -136,6 +136,13 @@ function replaceFromRows(rows) {
   return writeAll(fromRows);
 }
 
+// Adds back saved lists without dropping anything typed in since.
+function mergeLists(saved = {}) {
+  const current = readRaw();
+  const join = key => [...current[key], ...(saved[key] || [])];
+  return writeAll({ programs: join('programs'), groups: join('groups'), locations: join('locations') });
+}
+
 function resetToPermanentOnly() {
   return writeAll({ programs: [], groups: [], locations: [] });
 }
@@ -144,6 +151,7 @@ module.exports = {
   read,
   saveLists,
   mergeFromRows,
+  mergeLists,
   replaceFromRows,
   resetToPermanentOnly,
   PERMANENT_LOCATIONS,

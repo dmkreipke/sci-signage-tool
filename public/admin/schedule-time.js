@@ -29,4 +29,10 @@ function readScheduleTime(text) {
   };
 }
 
-if (typeof module !== 'undefined') module.exports = { readScheduleTime };
+// A row with a start time and nothing else would put an empty entry on the signs.
+function hasOnlyTime(row) {
+  const filled = key => String(row[key] || '').trim() !== '';
+  return filled('startTime') && !['programName', 'groupName', 'location'].some(filled);
+}
+
+if (typeof module !== 'undefined') module.exports = { readScheduleTime, hasOnlyTime };

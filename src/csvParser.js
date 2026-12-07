@@ -9,6 +9,14 @@ const COLUMN_MAP = {
   'Itineraries\\Items\\Program\\Locations\\Name': 'location',
 };
 
+const FIELD_LABELS = {
+  id: 'record ID',
+  startTime: 'start time',
+  programName: 'program name',
+  groupName: 'group name',
+  location: 'location',
+};
+
 const KNOWN_LOCATIONS = ['Star Theater Planetarium', 'SCI Live Theater', 'Full Facility', 'Innovation Hallway'];
 
 // Suggested (not enforced): longer names wrap past two lines on the group schedules display.
@@ -40,19 +48,24 @@ function parseCSV(buffer) {
   try {
     records = parse(content, { columns: true, skip_empty_lines: true, trim: true });
   } catch (err) {
-    throw new Error(`CSV parse error: ${err.message}`);
+    const where = err.lines ? ` around line ${err.lines}` : '';
+    throw new Error(`This file is damaged${where}, so it couldn't be read. Export it from Altru again and upload the new file.`);
   }
 
-  if (records.length === 0) throw new Error('CSV file is empty');
+  if (records.length === 0) {
+    throw new Error('This file has no schedule rows. Check the Altru export covers the day you want, then export it again.');
+  }
 
   const headers = Object.keys(records[0]);
   const headerMap = normalizeHeaders(headers);
 
-  const missingFields = Object.values(COLUMN_MAP).filter(
-    field => !Object.values(headerMap).includes(field)
-  );
-  if (missingFields.length > 0) {
-    throw new Error(`Missing required columns: ${missingFields.join(', ')}`);
+  // Name the columns as Altru heads them, which is what staff can find and fix.
+  const missing = Object.entries(COLUMN_MAP)
+    .filter(([, field]) => !Object.values(headerMap).includes(field))
+    .map(([column, field]) => `"${column}" (${FIELD_LABELS[field]})`);
+  if (missing.length > 0) {
+    const columns = missing.length === 1 ? 'a column' : `${missing.length} columns`;
+    throw new Error(`This file is missing ${columns} the signs need: ${missing.join(', ')}. Add ${missing.length === 1 ? 'it' : 'them'} to the Altru export, then upload the new file.`);
   }
 
   const rows = [];
@@ -70,24 +83,30 @@ function parseCSV(buffer) {
 
     row.groupName = scrubGroupName(row.groupName);
 
+    // The admin page puts the row's time, program and group in front of each of these.
     const start = readScheduleTime(row.startTime);
     if (start.problem) {
-      warnings.push({ rowIndex: rows.length, id: row.id, issue: `Invalid time format: "${row.startTime}"` });
+      const issue = !row.startTime
+        ? 'No start time. Type one in the Time column, like 10:30 AM.'
+        : start.problem === 'Add AM or PM'
+          ? `Start time "${row.startTime}" needs AM or PM. Fix it in the Time column.`
+          : `Start time "${row.startTime}" can't be read. Fix it in the Time column, like 10:30 AM.`;
+      warnings.push({ rowIndex: rows.length, id: row.id, field: 'startTime', issue });
     } else {
       row.startTime = start.time;
     }
     row.startTimeISO = start.iso || '';
 
     if (!row.location) {
-      warnings.push({ rowIndex: i, id: row.id, issue: 'Missing location' });
+      warnings.push({ rowIndex: rows.length, id: row.id, field: 'location', issue: 'No location. Add one in the Location column.' });
     } else if (!KNOWN_LOCATIONS.includes(row.location)) {
-      warnings.push({ rowIndex: i, id: row.id, issue: `Unknown location: "${row.location}"` });
+      warnings.push({ rowIndex: rows.length, id: row.id, field: 'location', usual: KNOWN_LOCATIONS, issue: `"${row.location}" isn't one of the usual locations. Check the spelling.` });
     }
 
     if (row.groupName.length > GROUP_NAME_LIMIT && !longNames.has(row.groupName)) {
       longNames.add(row.groupName);
       const over = row.groupName.length - GROUP_NAME_LIMIT;
-      warnings.push({ rowIndex: rows.length, id: row.id, issue: `Group name "${row.groupName}" is ${over} character${over > 1 ? 's' : ''} over the suggested ${GROUP_NAME_LIMIT}` });
+      warnings.push({ rowIndex: rows.length, id: row.id, issue: `Group name is ${over} character${over > 1 ? 's' : ''} over the suggested ${GROUP_NAME_LIMIT}. Shorten it if you can.` });
     }
 
     rows.push(row);

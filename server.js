@@ -2,6 +2,7 @@ const express = require('express');
 const path = require('path');
 const apiRoutes = require('./routes/api');
 const scraper = require('./src/publicScheduleScraper');
+const sendGuide = require('./src/guidePage');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -12,6 +13,8 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.use('/special-event-images', express.static(path.join(__dirname, 'data', 'special-event-images')));
 
 app.use('/api', apiRoutes);
+
+app.get('/admin/help', sendGuide);
 
 app.get('/admin', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'admin', 'index.html'));

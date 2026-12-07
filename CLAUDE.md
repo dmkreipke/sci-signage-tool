@@ -76,6 +76,10 @@ Event identity for the hidden-events feature uses "signatures" — a `|`-joined 
 - Polling is done with `setInterval` + `fetch`; no WebSockets
 - No frontend framework or build tool — all vanilla JS, CSS custom properties, no transpilation
 
+## Admin help page
+
+The Help button shows `/admin/help` in a panel over the admin page (the `.guide` element is lifted into `#help-panel`, so nothing unsaved is lost). `/admin/help` renders the "Admin Portal Reference" section of `forHumans/SCI_Digital_Signage_Operations_Guide.md` through `src/guidePage.js`. Keep that heading's wording, and update the guide when the admin page changes.
+
 ## CSS / Design Conventions (display pages)
 
 The Star Theater and SCI Live displays share a visual language:

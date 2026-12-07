@@ -170,6 +170,7 @@ function validateManual(input) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) errors.push('date must be YYYY-MM-DD');
   if (!/^\d{2}:\d{2}$/.test(startTime)) errors.push('startTime must be HH:MM (24-hour)');
   if (!/^\d{2}:\d{2}$/.test(endTime)) errors.push('endTime must be HH:MM (24-hour)');
+  else if (endTime <= startTime) errors.push('endTime must be after startTime');
   if (!title) errors.push('title is required');
   if (!location) errors.push('location is required');
   return errors;
@@ -214,12 +215,7 @@ function updateManual(id, patch) {
 }
 
 function removeManual(id) {
-  const data = read();
-  const before = data.manualEvents.length;
-  data.manualEvents = data.manualEvents.filter(e => e.id !== id);
-  if (data.manualEvents.length === before) return { ok: false };
-  writeAll(data);
-  return { ok: true };
+  return removeAndKeep('manualEvents', id);
 }
 
 function manualForDate(iso) {
@@ -247,6 +243,71 @@ function deleteSpecialImage(filename) {
   const safeName = path.basename(String(filename));
   const fullPath = path.join(SPECIAL_IMAGES_DIR, safeName);
   try { fs.unlinkSync(fullPath); } catch { /* file may already be gone */ }
+}
+
+// ---------- Undo for deleted events ----------
+// Deleted events are held here so the admin can undo. In memory on purpose: a restart forgets
+// them. A special event's image is renamed rather than removed, so it can come back too.
+const TRASH_LIMIT = 30;
+const trash = new Map();   // event id -> { list, item }
+const orders = {};         // list -> every id in order, deleted ones included
+const asDeleted = filename => `${filename}.deleted`;
+
+function renameSpecialImage(from, to) {
+  const full = name => path.join(SPECIAL_IMAGES_DIR, path.basename(String(name)));
+  try { fs.renameSync(full(from), full(to)); } catch { /* file may already be gone */ }
+}
+
+// Images left from deletes before the last restart can't be restored any more.
+try {
+  fs.readdirSync(SPECIAL_IMAGES_DIR).filter(name => name.endsWith('.deleted')).forEach(deleteSpecialImage);
+} catch { /* no image folder yet */ }
+
+// The live order with deleted events slotted back in, so undos land right in any sequence.
+function fullOrder(list, liveIds) {
+  const order = [...liveIds];
+  const previous = orders[list] || [];
+  for (let i = previous.length - 1; i >= 0; i -= 1) {
+    if (order.includes(previous[i]) || !trash.has(previous[i])) continue;
+    const next = previous.slice(i + 1).find(id => order.includes(id));
+    order.splice(next === undefined ? order.length : order.indexOf(next), 0, previous[i]);
+  }
+  return order;
+}
+
+function removeAndKeep(list, id) {
+  const data = read();
+  const index = data[list].findIndex(e => e.id === id);
+  if (index === -1) return { ok: false };
+  orders[list] = fullOrder(list, data[list].map(e => e.id));
+  const [item] = data[list].splice(index, 1);
+  writeAll(data);
+  trash.set(id, { list, item });
+  if (item.imageFilename) renameSpecialImage(item.imageFilename, asDeleted(item.imageFilename));
+  while (trash.size > TRASH_LIMIT) {
+    const [oldestId, oldest] = trash.entries().next().value;
+    trash.delete(oldestId);
+    if (oldest.item.imageFilename) deleteSpecialImage(asDeleted(oldest.item.imageFilename));
+  }
+  return { ok: true };
+}
+
+function restoreDeleted(id) {
+  const entry = trash.get(id);
+  if (!entry) return { ok: false, gone: true };
+  const { list, item } = entry;
+  const data = read();
+  if (list === 'eveningEvents' && data.eveningEvents.some(e => e.date === item.date)) {
+    return { ok: false, error: 'Another evening event is on that date now. Move or delete it first.' };
+  }
+  if (item.imageFilename) renameSpecialImage(asDeleted(item.imageFilename), item.imageFilename);
+  orders[list] = fullOrder(list, data[list].map(e => e.id));
+  const following = orders[list].slice(orders[list].indexOf(id) + 1);
+  const at = data[list].findIndex(e => following.includes(e.id));
+  data[list].splice(at === -1 ? data[list].length : at, 0, item);
+  writeAll(data);
+  trash.delete(id);
+  return { ok: true, event: item };
 }
 
 function specialBool(v) {
@@ -318,13 +379,7 @@ function updateSpecial(id, patch, imageBuffer, imageExt, removeImage) {
 }
 
 function removeSpecial(id) {
-  const data = read();
-  const target = data.specialEvents.find(e => e.id === id);
-  if (!target) return { ok: false };
-  if (target.imageFilename) deleteSpecialImage(target.imageFilename);
-  data.specialEvents = data.specialEvents.filter(e => e.id !== id);
-  writeAll(data);
-  return { ok: true };
+  return removeAndKeep('specialEvents', id);
 }
 
 function duplicateSpecial(id) {
@@ -529,12 +584,7 @@ function updateEvening(id, patch) {
 }
 
 function removeEvening(id) {
-  const data = read();
-  const next = data.eveningEvents.filter(e => e.id !== id);
-  if (next.length === data.eveningEvents.length) return { ok: false };
-  data.eveningEvents = next;
-  writeAll(data);
-  return { ok: true };
+  return removeAndKeep('eveningEvents', id);
 }
 
 function copyEvening(id, date) {
@@ -555,6 +605,7 @@ module.exports = {
   addEvening,
   updateEvening,
   removeEvening,
+  restoreDeleted,
   copyEvening,
   getConfig,
   saveConfig,

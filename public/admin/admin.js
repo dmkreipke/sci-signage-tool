@@ -6,8 +6,9 @@ const MANAGE_FIELDS = ['startTime', 'programName', 'groupName', 'location'];
 let previewWarnings = [];
 const previewRemoved = new Set();   // crossed out in the upload preview, left out of Publish
 let previewEdited = false;          // typed in or removed something since the file was read
-let sortState = { column: null, ascending: true };
-let previewSortState = { column: null, ascending: true };
+const TIME_ORDER = () => ({ column: 'startTime', ascending: true, rank: new Map() });
+let sortState = TIME_ORDER();
+let previewSortState = TIME_ORDER();
 
 // --- Notices (bottom corner) ---
 // Confirmations clear themselves; problems stay until closed.
@@ -56,6 +57,43 @@ document.getElementById('theme-switch').addEventListener('click', () => {
   const next = document.body.classList.contains('bright-mode') ? 'dark' : 'bright';
   localStorage.setItem(THEME_KEY, next);
   applyTheme(next);
+});
+
+// --- Help panel ---
+const helpPanel = document.getElementById('help-panel');
+const helpBody = document.getElementById('help-body');
+let helpLoaded = false;
+let helpPlace = 0;           // where reading stopped, so reopening picks it up
+let helpPressedOn = null;
+
+async function openHelp() {
+  helpPanel.showModal();
+  if (!helpLoaded) {
+    helpBody.textContent = 'Loading…';
+    try {
+      const html = await (await fetch('/admin/help')).text();
+      const guide = new DOMParser().parseFromString(html, 'text/html').querySelector('.guide');
+      helpBody.innerHTML = `<div class="guide">${guide.innerHTML}</div>`;
+      helpLoaded = true;
+    } catch {
+      helpBody.textContent = "Help couldn't load. Check you're on the SCI network, then close this and try again.";
+    }
+  }
+  helpBody.scrollTop = helpPlace;
+}
+
+// A modified click still opens the help page in a tab of its own.
+document.getElementById('help-link').addEventListener('click', e => {
+  if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  openHelp();
+});
+document.getElementById('help-close').addEventListener('click', () => helpPanel.close());
+helpBody.addEventListener('scroll', () => { if (helpPanel.open && helpLoaded) helpPlace = helpBody.scrollTop; });
+// Clicking outside the panel closes it; a text selection that ends out there doesn't.
+helpPanel.addEventListener('pointerdown', e => { helpPressedOn = e.target; });
+helpPanel.addEventListener('click', e => {
+  if (e.target === helpPanel && helpPressedOn === helpPanel) helpPanel.close();
 });
 
 // --- Time override (preview displays at a specific time, this browser only) ---
@@ -204,6 +242,23 @@ function showState(name) {
     return;
   }
   GROUP_STATES.forEach(key => states[key].classList.toggle('active', key === name));
+  if (name === 'upload' || name === 'manage') refreshWipeRestore();
+}
+
+// After a wipe, offer the old schedule back until something new is published.
+async function refreshWipeRestore() {
+  let wiped = null;
+  try {
+    wiped = (await (await fetch('/api/schedule/wiped')).json()).wiped;
+  } catch { /* server unreachable: offer nothing */ }
+  const when = wiped && new Date(wiped.wipedAt);
+  const day = when && (when.toDateString() === new Date().toDateString() ? 'today' : `on ${when.toLocaleDateString()}`);
+  document.querySelectorAll('.wipe-restore').forEach(bar => {
+    bar.hidden = !wiped;
+    bar.querySelector('.wipe-restore-text').textContent = wiped
+      ? `Schedule wiped ${day} at ${when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} (${plural(wiped.count, 'row')}). The group displays are blank.`
+      : '';
+  });
 }
 
 function csvAwaitingPublish() {
@@ -242,6 +297,37 @@ function keepUnsavedCards(local, server) {
 }
 
 // --- Unpushed group schedule edits ---
+// Schedule tables are put in order when rows load, a heading is clicked, or changes are pushed.
+// Typing never re-sorts, so a row doesn't move out from under the cursor.
+function rankRows(rows, state) {
+  const key = row => (state.column === 'startTime'
+    ? (readScheduleTime(row.startTime).iso || '')   // blank and unreadable times go first
+    : String(row[state.column] || '').toLowerCase());
+  const sorted = [...rows].sort((a, b) => {
+    const x = key(a);
+    const y = key(b);
+    return (x < y ? -1 : x > y ? 1 : 0) * (state.ascending ? 1 : -1);
+  });
+  state.rank = new Map(sorted.map((row, i) => [row, i]));
+}
+
+// A row added since the last sort has no rank, so it stays at the top.
+const inRankOrder = (rows, state) =>
+  [...rows].sort((a, b) => (state.rank.get(a) ?? -1) - (state.rank.get(b) ?? -1));
+
+function sortBy(state, column) {
+  state.ascending = state.column === column ? !state.ascending : true;
+  state.column = column;
+}
+
+function paintSortHeaders(table, state) {
+  const fields = ['startTime', 'programName', 'groupName', 'location'];
+  document.querySelectorAll(`${table} thead th`).forEach((th, idx) => {
+    if (fields[idx] === state.column) th.setAttribute('aria-sort', state.ascending ? 'ascending' : 'descending');
+    else th.removeAttribute('aria-sort');
+  });
+}
+
 function setManagedRows(rows) {
   rowOriginals = new WeakMap();
   removedRows.clear();
@@ -251,6 +337,7 @@ function setManagedRows(rows) {
     rowOriginals.set(row, { ...row });
     return row;
   });
+  rankRows(managedRows, sortState);
 }
 
 function fieldChanged(row, field) {
@@ -273,7 +360,7 @@ function manageRowsDirty() {
 }
 
 // --- Start times ---
-// A time the signs can't read blocks Push / Publish until it is fixed.
+// A time the signs can't read, or a row with nothing but a time, blocks Push / Publish.
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 function paintTimeCell(tr, text, ignore) {
@@ -293,6 +380,24 @@ function paintTimeCell(tr, text, ignore) {
   control.setAttribute('aria-invalid', String(!!problem));
 }
 
+// Marks a row that has a time and nothing else, under its Program box.
+function paintEmptyRow(tr, row, ignore) {
+  const control = tr.querySelector('[data-field="programName"]');
+  const cell = control.closest('td');
+  const empty = !ignore && hasOnlyTime(row);
+  let note = cell.querySelector('.row-problem');
+  if (!note) {
+    note = document.createElement('div');
+    note.className = 'time-problem row-problem';
+    note.id = `${tr.parentElement.id}-row-${tr.dataset.index ?? tr.dataset.manageIndex}`;
+    control.setAttribute('aria-describedby', note.id);
+    cell.appendChild(note);
+  }
+  note.textContent = empty ? 'Add a program, group or location' : '';
+  cell.classList.toggle('bad-row', empty);
+  control.setAttribute('aria-invalid', String(empty));
+}
+
 // Rewrite readable times the one way the signs show them ("2pm" becomes "2:00 PM").
 function tidyRowTime(row) {
   const start = readScheduleTime(row.startTime);
@@ -301,17 +406,25 @@ function tidyRowTime(row) {
   row.startTimeISO = start.iso;
 }
 
-const countBadTimes = rows => rows.filter(r => readScheduleTime(r.startTime).problem).length;
-
-// A blocked button says what to fix instead of what it normally does.
-function paintBlockableButton(button, bad, verb, label, tooltip) {
-  button.classList.toggle('btn-blocked', bad > 0);
-  button.textContent = bad ? `Fix ${plural(bad, 'time')} to ${verb}` : label;
-  button.setAttribute('data-tooltip', bad ? 'Go to the first time that needs fixing' : tooltip);
+// How many rows block Push / Publish, and what to call them on the button.
+function rowProblems(rows) {
+  const badTimes = rows.filter(r => readScheduleTime(r.startTime).problem);
+  const empty = rows.filter(r => hasOnlyTime(r) && !badTimes.includes(r));
+  const count = badTimes.length + empty.length;
+  const noun = !empty.length ? 'time' : !badTimes.length ? 'empty row' : 'row';
+  return { count, text: plural(count, noun) };
 }
 
-function jumpToBadTime(body) {
-  const control = body.querySelector('.bad-time [data-field="startTime"]');
+// A blocked button says what to fix instead of what it normally does.
+function paintBlockableButton(button, rows, verb, label, tooltip) {
+  const bad = rowProblems(rows);
+  button.classList.toggle('btn-blocked', bad.count > 0);
+  button.textContent = bad.count ? `Fix ${bad.text} to ${verb}` : label;
+  button.setAttribute('data-tooltip', bad.count ? 'Go to the first row that needs fixing' : tooltip);
+}
+
+function jumpToProblem(body) {
+  const control = body.querySelector('.bad-time [data-field="startTime"], .bad-row [data-field="programName"]');
   if (!control) return;
   const tr = control.closest('tr');
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -376,10 +489,16 @@ const blankFields = (root, attr, fields) => fields
   .filter(([control]) => !control.value.trim());
 
 // These mirror the server's rules in publicSignageStore.js.
-const manualProblems = card => blankFields(card, 'data-psf', [
-  ['date', 'Enter a date'], ['startTime', 'Enter a time'], ['endTime', 'Enter a time'],
-  ['title', 'Enter a title'], ['location', 'Enter a location'],
-]);
+function manualProblems(card) {
+  const found = blankFields(card, 'data-psf', [
+    ['date', 'Enter a date'], ['startTime', 'Enter a time'], ['endTime', 'Enter a time'],
+    ['title', 'Enter a title'], ['location', 'Enter a location'],
+  ]);
+  const start = card.querySelector('[data-psf="startTime"]').value;
+  const end = card.querySelector('[data-psf="endTime"]');
+  if (start && end.value && end.value <= start) found.push([end, 'Must be after the start time']);
+  return found;
+}
 
 const specialProblems = card => blankFields(card, 'data-pssf', [['title', 'Enter a title']]);
 
@@ -451,7 +570,8 @@ const fileInput = document.getElementById('file-input');
 const uploadError = document.getElementById('upload-error');
 const spinner = document.getElementById('spinner');
 
-dropZone.addEventListener('click', () => fileInput.click());
+// Clicks and Enter/Space on "Choose File" bubble up to here.
+dropZone.addEventListener('click', e => { if (e.target !== fileInput) fileInput.click(); });
 dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
 dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
 dropZone.addEventListener('drop', e => {
@@ -462,26 +582,53 @@ dropZone.addEventListener('drop', e => {
 });
 fileInput.addEventListener('change', () => { if (fileInput.files[0]) uploadFile(fileInput.files[0]); });
 
+function showUploadError(message) {
+  uploadError.hidden = false;      // shown before the text goes in, so screen readers announce it
+  uploadError.textContent = message;
+}
+
+// Catch the wrong file before sending it, in words that say what to pick instead.
+function uploadFileProblem(file) {
+  if (!/\.csv$/i.test(file.name)) {
+    return `"${file.name}" isn't a CSV file. Choose the CSV export from Altru. If you only have it as an Excel file, open it, use Save As and pick CSV.`;
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    return `"${file.name}" is over 10 MB, far bigger than a day's schedule. Check you picked the Altru export.`;
+  }
+  return '';
+}
+
 async function uploadFile(file) {
   uploadError.hidden = true;
+  uploadError.textContent = '';
+  const problem = uploadFileProblem(file);
+  if (problem) {
+    showUploadError(problem);
+    fileInput.value = '';
+    return;
+  }
   spinner.hidden = false;
   const formData = new FormData();
   formData.append('file', file);
   try {
-    const res = await fetch('/api/schedule/upload', { method: 'POST', body: formData });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Upload failed');
+    const res = await fetch('/api/schedule/upload', { method: 'POST', body: formData }).catch(() => {
+      throw new Error("Couldn't reach the signage server. Check you're on the SCI network, then try again.");
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.rows) {
+      throw new Error(data.error || "The server couldn't read this file. Export it from Altru again and retry.");
+    }
     parsedRows = data.rows;
     previewWarnings = data.warnings || [];
     previewRemoved.clear();
     previewEdited = false;
-    previewSortState = { column: null, ascending: true };
+    previewSortState = TIME_ORDER();
+    rankRows(parsedRows, previewSortState);
+    paintSortHeaders('#preview-table', previewSortState);
     renderPreview(data.rows, data.warnings);
-    updatePreviewSortIndicators(null);
     showState('preview');
   } catch (err) {
-    uploadError.textContent = err.message;
-    uploadError.hidden = false;
+    showUploadError(err.message);
   } finally {
     spinner.hidden = true;
     fileInput.value = '';
@@ -493,19 +640,41 @@ function previewRows() {
   return parsedRows.filter(r => !previewRemoved.has(r));
 }
 
+// Names a row the way it reads in the table, e.g. "10:30 AM Star Show (Lincoln Elementary)".
+function warningRowName(row) {
+  const what = [row?.startTime, row?.programName].filter(Boolean).join(' ');
+  const who = row?.groupName ? `(${row.groupName})` : '';
+  return [what, who].filter(Boolean).join(' ') || 'Row with no program or group';
+}
+
+// Warnings that still apply. A location warning goes once the box is filled with a usual room
+// (or, for a blank one, filled at all), and comes back if that is undone.
+function openWarnings(allWarnings) {
+  return allWarnings.filter(w => {
+    const row = parsedRows[w.rowIndex];
+    if (previewRemoved.has(row)) return false;
+    if (w.field !== 'location') return true;
+    return w.usual ? !w.usual.includes(row.location) : !row.location;
+  });
+}
+
+function paintPreviewWarnRow(tr, index) {
+  tr.classList.toggle('warn-row', openWarnings(previewWarnings).some(w => w.rowIndex === index));
+}
+
 function renderPreviewWarnings(allWarnings) {
-  const warnings = allWarnings.filter(w => !previewRemoved.has(parsedRows[w.rowIndex]));
+  const warnings = openWarnings(allWarnings);
   const warningCount = document.getElementById('warning-count');
   const warningsPanel = document.getElementById('warnings-panel');
   warningsPanel.hidden = warnings.length === 0;
   warningCount.textContent = warnings.length ? plural(warnings.length, 'warning') : '';
   warningsPanel.innerHTML = warnings.length === 0 ? '' : `<strong>Warnings — please review before publishing:</strong><ul>${
-    warnings.map(w => `<li>Row ${w.rowIndex + 1} (ID ${w.id}): ${esc(w.issue)}</li>`).join('')
+    warnings.map(w => `<li><strong>${esc(warningRowName(parsedRows[w.rowIndex]))}:</strong> ${esc(w.issue)}</li>`).join('')
   }</ul>`;
 }
 
 function updatePublishButton() {
-  paintBlockableButton(document.getElementById('btn-publish'), countBadTimes(previewRows()),
+  paintBlockableButton(document.getElementById('btn-publish'), previewRows(),
     'publish', 'Publish to Displays', 'Send the current schedule to all display screens');
 }
 
@@ -516,25 +685,9 @@ function renderPreview(rows, warnings) {
   rowCount.textContent = plural(previewRows().length, 'row');
   renderPreviewWarnings(warnings);
 
-  const warnSet = new Set(warnings.map(w => w.rowIndex));
+  const warnSet = new Set(openWarnings(warnings).map(w => w.rowIndex));
 
-  const sortedRows = rows.map((row, i) => ({ row, i }));
-  if (previewSortState.column) {
-    sortedRows.sort((a, b) => {
-      let aVal = a.row[previewSortState.column] || '';
-      let bVal = b.row[previewSortState.column] || '';
-      if (previewSortState.column === 'startTime') {
-        aVal = parseTime(aVal);
-        bVal = parseTime(bVal);
-      } else {
-        aVal = String(aVal).toLowerCase();
-        bVal = String(bVal).toLowerCase();
-      }
-      if (aVal < bVal) return previewSortState.ascending ? -1 : 1;
-      if (aVal > bVal) return previewSortState.ascending ? 1 : -1;
-      return 0;
-    });
-  }
+  const sortedRows = inRankOrder(rows, previewSortState).map(row => ({ row, i: rows.indexOf(row) }));
 
   body.innerHTML = sortedRows.map(({ row, i }) => `
     <tr class="${warnSet.has(i) ? 'warn-row' : ''}" data-index="${i}">
@@ -551,6 +704,7 @@ function renderPreview(rows, warnings) {
     const row = parsedRows[tr.dataset.index];
     const removed = previewRemoved.has(row);
     paintTimeCell(tr, row.startTime, removed);
+    paintEmptyRow(tr, row, removed);
     if (!removed) return;
     tr.classList.add('row-removed');
     tr.querySelectorAll('input[data-field]').forEach(el => { el.disabled = true; });
@@ -566,27 +720,12 @@ function renderPreview(rows, warnings) {
 const previewHeaders = document.querySelectorAll('#preview-table thead th');
 ['startTime', 'programName', 'groupName', 'location'].forEach((field, idx) => {
   previewHeaders[idx].addEventListener('click', () => {
-    if (previewSortState.column === field) {
-      previewSortState.ascending = !previewSortState.ascending;
-    } else {
-      previewSortState.column = field;
-      previewSortState.ascending = true;
-    }
-    updatePreviewSortIndicators(field);
+    sortBy(previewSortState, field);
+    rankRows(parsedRows, previewSortState);
+    paintSortHeaders('#preview-table', previewSortState);
     renderPreview(parsedRows, previewWarnings);
   });
 });
-
-function updatePreviewSortIndicators(activeColumn) {
-  const headers = document.querySelectorAll('#preview-table thead th');
-  headers.forEach((th, idx) => {
-    const fields = ['startTime', 'programName', 'groupName', 'location'];
-    th.classList.remove('sort-asc', 'sort-desc');
-    if (fields[idx] === activeColumn) {
-      th.classList.add(previewSortState.ascending ? 'sort-asc' : 'sort-desc');
-    }
-  });
-}
 
 document.getElementById('preview-body').addEventListener('input', e => {
   const target = e.target.closest('[data-field]');
@@ -597,10 +736,9 @@ document.getElementById('preview-body').addEventListener('input', e => {
   const value = target.tagName === 'INPUT' ? target.value : target.textContent;
   parsedRows[index][target.dataset.field] = value.trim();
   previewEdited = true;
-  if (target.dataset.field === 'startTime') {
-    paintTimeCell(tr, parsedRows[index].startTime);
-    updatePublishButton();
-  }
+  if (target.dataset.field === 'startTime') paintTimeCell(tr, parsedRows[index].startTime);
+  paintEmptyRow(tr, parsedRows[index]);
+  updatePublishButton();
 });
 
 document.getElementById('preview-body').addEventListener('focusout', e => {
@@ -613,9 +751,20 @@ document.getElementById('preview-body').addEventListener('focusout', e => {
   tidyRowTime(row);
   target.textContent = row.startTime;
   // The upload's warning about this time no longer applies.
-  previewWarnings = previewWarnings.filter(w => !(w.rowIndex === index && w.issue.startsWith('Invalid time')));
+  previewWarnings = previewWarnings.filter(w => !(w.rowIndex === index && w.field === 'startTime'));
   renderPreviewWarnings(previewWarnings);
-  tr.classList.toggle('warn-row', previewWarnings.some(w => w.rowIndex === index));
+  paintPreviewWarnRow(tr, index);
+});
+
+document.getElementById('preview-body').addEventListener('focusout', e => {
+  const target = e.target.closest('[data-field="location"]');
+  const tr = target?.closest('tr[data-index]');
+  if (!tr) return;
+  const index = parseInt(tr.dataset.index, 10);
+  if (!parsedRows[index]) return;
+  target.closest('td').classList.toggle('warn-cell', !parsedRows[index].location);
+  renderPreviewWarnings(previewWarnings);
+  paintPreviewWarnRow(tr, index);
 });
 
 document.getElementById('preview-body').addEventListener('click', e => {
@@ -636,7 +785,7 @@ document.getElementById('btn-reset').addEventListener('click', () => {
 });
 
 document.getElementById('btn-publish').addEventListener('click', () => {
-  if (countBadTimes(previewRows())) { jumpToBadTime(document.getElementById('preview-body')); return; }
+  if (rowProblems(previewRows()).count) { jumpToProblem(document.getElementById('preview-body')); return; }
   previewRows().forEach(tidyRowTime);
   const count = previewRows().length;
   document.getElementById('confirm-msg').textContent =
@@ -696,9 +845,31 @@ document.getElementById('btn-confirm').addEventListener('click', async () => {
 document.getElementById('btn-new').addEventListener('click', () => showState('upload'));
 document.getElementById('btn-manage').addEventListener('click', () => loadManage());
 
-// --- Wipe schedule (from within the Manage toolbar) ---
+// --- Restore a wiped schedule ---
+document.querySelectorAll('[data-restore-schedule]').forEach(button => {
+  button.addEventListener('click', async () => {
+    if (manageRowsDirty() && !confirm('Restoring replaces the rows you have added but not pushed. Continue?')) return;
+    spinner.hidden = false;
+    try {
+      const res = await fetch('/api/schedule/restore', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (data.lists) fillGsListsForm(data.lists, true);
+      setManagedRows([]);
+      await loadManage();
+      notify(`Schedule restored: ${plural(data.count, 'row')} back on the displays.`, 'success');
+    } catch (err) {
+      notify(`Restore failed: ${err.message}`);
+      refreshWipeRestore();
+    } finally {
+      spinner.hidden = true;
+    }
+  });
+});
+
+// --- Wipe schedule ---
 document.getElementById('btn-manage-wipe').addEventListener('click', async () => {
-  if (!confirm('Wipe the published schedule? All displays will go blank until a new CSV is uploaded. Non-permanent dropdown list values will also be cleared.')) return;
+  if (!confirm('Wipe the published schedule? All displays will go blank until a new CSV is uploaded. Non-permanent dropdown list values will also be cleared. You can restore it until the next publish.')) return;
   spinner.hidden = false;
   try {
     const res = await fetch('/api/schedule', { method: 'DELETE' });
@@ -739,14 +910,15 @@ async function loadManage() {
     ]);
     const data = await scheduleRes.json();
     const lists = await listsRes.json();
+    sortState = TIME_ORDER();
     if (!manageRowsDirty()) setManagedRows(data.rows || []);
-    sortState = { column: null, ascending: true };
+    rankRows(managedRows, sortState);
     document.getElementById('manage-published-at').textContent =
       data.publishedAt ? `Published ${new Date(data.publishedAt).toLocaleString()}` : '';
     fillGsListsForm(lists);
     renderGsDatalists(lists);
     renderManageTable();
-    updateSortIndicators(null);
+    paintSortHeaders('#state-manage table', sortState);
     showState('manage');
   } catch (err) {
     notify(`Failed to load schedule: ${err.message}`);
@@ -765,7 +937,7 @@ function updateManageToolbar() {
   document.getElementById('manage-row-count').textContent = plural(live.length, 'row');
   document.getElementById('manage-change-count').textContent = changes ? `${changes} unsaved ${changes === 1 ? 'change' : 'changes'}` : '';
   document.getElementById('btn-manage-discard').hidden = !changes;
-  paintBlockableButton(document.getElementById('btn-manage-save'), countBadTimes(live), 'push',
+  paintBlockableButton(document.getElementById('btn-manage-save'), live, 'push',
     changes ? `Push ${plural(changes, 'change')}` : 'Push changes', 'Save changes and push to display screens');
 }
 
@@ -793,6 +965,7 @@ function paintManageRow(tr, row) {
   });
 
   paintTimeCell(tr, row.startTime, state === 'removed');
+  paintEmptyRow(tr, row, state === 'removed');
 
   const undo = tr.querySelector('.btn-row-undo');
   undo.hidden = state !== 'edited' && state !== 'removed';
@@ -802,25 +975,7 @@ function paintManageRow(tr, row) {
 }
 
 function renderManageTable() {
-  const sortedRows = [...managedRows];
-  if (sortState.column) {
-    sortedRows.sort((a, b) => {
-      let aVal = a[sortState.column] || '';
-      let bVal = b[sortState.column] || '';
-
-      if (sortState.column === 'startTime') {
-        aVal = parseTime(aVal);
-        bVal = parseTime(bVal);
-      } else {
-        aVal = String(aVal).toLowerCase();
-        bVal = String(bVal).toLowerCase();
-      }
-
-      if (aVal < bVal) return sortState.ascending ? -1 : 1;
-      if (aVal > bVal) return sortState.ascending ? 1 : -1;
-      return 0;
-    });
-  }
+  const sortedRows = inRankOrder(managedRows, sortState);
 
   const body = document.getElementById('manage-body');
   body.innerHTML = sortedRows.map((row) => {
@@ -843,29 +998,13 @@ function renderManageTable() {
 // Manage table header sort
 const manageHeaders = document.querySelectorAll('#state-manage table thead th');
 ['startTime', 'programName', 'groupName', 'location'].forEach((field, idx) => {
-  manageHeaders[idx].style.cursor = 'pointer';
   manageHeaders[idx].addEventListener('click', () => {
-    if (sortState.column === field) {
-      sortState.ascending = !sortState.ascending;
-    } else {
-      sortState.column = field;
-      sortState.ascending = true;
-    }
-    updateSortIndicators(field);
+    sortBy(sortState, field);
+    rankRows(managedRows, sortState);
+    paintSortHeaders('#state-manage table', sortState);
     renderManageTable();
   });
 });
-
-function updateSortIndicators(activeColumn) {
-  const headers = document.querySelectorAll('#state-manage table thead th');
-  headers.forEach((th, idx) => {
-    const fields = ['startTime', 'programName', 'groupName', 'location'];
-    th.classList.remove('sort-asc', 'sort-desc');
-    if (fields[idx] === activeColumn) {
-      th.classList.add(sortState.ascending ? 'sort-asc' : 'sort-desc');
-    }
-  });
-}
 
 // Single delegated listeners — attached once, not inside renderManageTable
 document.getElementById('manage-body').addEventListener('input', e => {
@@ -924,7 +1063,7 @@ document.getElementById('btn-manage-discard').addEventListener('click', () => {
 
 document.getElementById('btn-manage-save').addEventListener('click', async () => {
   const rows = pushableRows();
-  if (countBadTimes(rows)) { jumpToBadTime(document.getElementById('manage-body')); return; }
+  if (rowProblems(rows).count) { jumpToProblem(document.getElementById('manage-body')); return; }
   rows.forEach(tidyRowTime);
   dismissErrors('schedule');
   spinner.hidden = false;
@@ -945,6 +1084,7 @@ document.getElementById('btn-manage-save').addEventListener('click', async () =>
     document.getElementById('manage-published-at').textContent =
       `Saved at ${new Date(data.publishedAt).toLocaleTimeString()}`;
     notify(`Saved. ${data.count} rows are now live.`, 'success');
+    refreshWipeRestore();
   } catch (err) {
     notify(`Save failed: ${err.message}`, 'error', 'schedule');
   } finally {
@@ -1057,18 +1197,6 @@ document.addEventListener('input', e => {
   e.target.parentElement.querySelector('.name-hint').textContent = hint;
 });
 
-function parseTime(timeStr) {
-  if (!timeStr) return '';
-  const match = timeStr.match(/(\d{1,2}):(\d{2})\s?(AM|PM)?/i);
-  if (!match) return timeStr;
-  let hours = parseInt(match[1], 10);
-  const minutes = match[2];
-  const period = match[3] ? match[3].toUpperCase() : '';
-  if (period === 'PM' && hours !== 12) hours += 12;
-  if (period === 'AM' && hours === 12) hours = 0;
-  return String(hours).padStart(2, '0') + ':' + minutes;
-}
-
 // ============================================================
 // Public Day Signage
 // ============================================================
@@ -1136,6 +1264,14 @@ async function loadPublicSignage() {
   }
 }
 
+// On a phone today's schedule has no column headings, so the box says what it is.
+const psPhone = window.matchMedia('(max-width: 600px)');
+const psPresenterHint = () => (psPhone.matches ? 'Presenter' : '—');
+psPhone.addEventListener('change', () => {
+  document.querySelectorAll('#ps-today-body [data-ps-presenter-sig]')
+    .forEach(input => { input.placeholder = psPresenterHint(); });
+});
+
 function renderPsTodayTable(data) {
   const body = document.getElementById('ps-today-body');
   const events = data.events || [];
@@ -1155,7 +1291,7 @@ function renderPsTodayTable(data) {
       ? `<td><label class="ps-hide-toggle tooltip-right" data-tooltip="Deselect to remove from displays. Select to keep on displays"><input type="checkbox" aria-label="Show ${esc(ev.title).replace(/"/g, '&quot;')} on the displays" data-ps-hide-sig="${esc(psSignature(ev))}"${ev.hidden ? '' : ' checked'}></label></td>`
       : `<td style="text-align:center;color:var(--text-secondary)">—</td>`;
     const presenterCell = isWebsite
-      ? `<td><input type="text" list="ps-presenters" placeholder="—" aria-label="Presenter for ${esc(ev.title).replace(/"/g, '&quot;')}" data-ps-presenter-sig="${esc(psSignature(ev))}" value="${esc(ev.presenter || '')}"></td>`
+      ? `<td><input type="text" list="ps-presenters" placeholder="${psPresenterHint()}" aria-label="Presenter for ${esc(ev.title).replace(/"/g, '&quot;')}" data-ps-presenter-sig="${esc(psSignature(ev))}" value="${esc(ev.presenter || '')}"></td>`
       : `<td>${ev.presenter ? esc(ev.presenter) : '<span style="color:var(--text-secondary)">—</span>'}</td>`;
     return `
       <tr${rowClass}${startAttr}>
@@ -1199,15 +1335,17 @@ setInterval(async () => {
 
 function renderPsManualList() {
   const list = document.getElementById('ps-manual-list');
-  if (psManualLocal.length === 0) {
+  const items = [...psManualLocal, ...psDeletedOf('manual', psManualLocal)];
+  if (items.length === 0) {
     list.innerHTML = `<div class="ps-empty">No manual events yet. Click <strong>+ Add manual event</strong> to add one.</div>`;
     return;
   }
-  const sorted = [...psManualLocal].sort((a, b) => {
+  const sorted = items.sort((a, b) => {
     if (a.date !== b.date) return a.date.localeCompare(b.date);
     return (a.startTime || '').localeCompare(b.startTime || '');
   });
   const card = ev => {
+    if (ev.deleted) return psDeletedHtml(ev);
     const idx = psManualLocal.indexOf(ev);
     const cls = ev._new ? 'ps-new' : (ev._dirty ? 'ps-dirty' : '');
     return `
@@ -1240,7 +1378,7 @@ function renderPsManualList() {
           ${ev._dirty ? '<span class="ps-dirty-note">unsaved changes</span>' : ''}
           ${ev._new
             ? `<button class="btn-secondary" data-ps-cancel="${idx}" data-tooltip="Discard and remove this new event">Cancel</button><button class="btn-primary" data-ps-save="${idx}" data-tooltip="Save this event to the signage">Save event</button>`
-            : `<button class="btn-danger" data-ps-delete="${idx}" data-tooltip="Permanently delete this event">Delete</button>${ev._dirty ? `<button class="btn-primary" data-ps-save="${idx}" data-tooltip="Save changes to this event">Save changes</button>` : ''}`
+            : `<button class="btn-danger" data-ps-delete="${idx}" data-tooltip="Delete this event">Delete</button>${ev._dirty ? `<button class="btn-primary" data-ps-save="${idx}" data-tooltip="Save changes to this event">Save changes</button>` : ''}`
           }
         </div>
       </div>
@@ -1254,7 +1392,7 @@ function renderPsManualList() {
   const pastOpen = !!list.querySelector('details[open]');
   let html = current.map(card).join('') || '<div class="ps-empty">No upcoming manual events.</div>';
   if (past.length) {
-    html += `<details class="ps-evening-past ps-manual-past"${pastOpen ? ' open' : ''}><summary>Past events (${past.length})</summary>${past.map(card).join('')}</details>`;
+    html += `<details class="ps-evening-past ps-manual-past"${pastOpen ? ' open' : ''}><summary>Past events (${past.filter(ev => !ev.deleted).length})</summary>${past.map(card).join('')}</details>`;
   }
   list.innerHTML = html;
 }
@@ -1417,7 +1555,7 @@ document.getElementById('ps-manual-list').addEventListener('click', async e => {
   if (deleteBtn) {
     const idx = parseInt(deleteBtn.dataset.psDelete, 10);
     const ev = psManualLocal[idx];
-    if (!confirm(`Delete "${ev.title || '(untitled)'}"? This cannot be undone.`)) return;
+    if (!confirm(`Delete "${ev.title || '(untitled)'}"? You can undo this until you reload the page.`)) return;
     spinner.hidden = false;
     try {
       const res = await fetch(`/api/public-signage/manual/${encodeURIComponent(ev.id)}`, { method: 'DELETE' });
@@ -1426,8 +1564,9 @@ document.getElementById('ps-manual-list').addEventListener('click', async e => {
         throw new Error(data.error || `HTTP ${res.status}`);
       }
       psManualLocal.splice(idx, 1);
+      psRememberDeleted({ kind: 'manual', id: ev.id, name: ev.title, date: ev.date, startTime: ev.startTime });
       renderPsManualList();
-      notify('Event deleted.', 'success');
+      psFocusUndo(ev.id);
       await refreshPsTodayView();
     } catch (err) {
       notify(`Delete failed: ${err.message}`, 'error', 'manual');
@@ -1490,6 +1629,87 @@ async function refreshPsTodayView() {
   } catch { /* ignore */ }
 }
 
+// ---------- Undo for deleted events ----------
+// Each deleted event leaves a line where its card was, until undone or the page is reloaded.
+const psDeleted = [];
+
+function psRememberDeleted(entry) {
+  const at = psDeleted.findIndex(d => d.id === entry.id);
+  if (at !== -1) psDeleted.splice(at, 1);
+  psDeleted.push({ ...entry, name: entry.name || '(untitled)', deleted: true });
+}
+
+// An event that is back in the list (restored elsewhere) no longer needs its line.
+function psDeletedOf(kind, live) {
+  return psDeleted.filter(d => d.kind === kind && !live.some(e => e.id === d.id));
+}
+
+function psDeletedHtml(entry) {
+  return `<div class="ps-deleted" data-ps-deleted="${escAttr(entry.id)}">
+    <span>Deleted <strong>${esc(entry.name)}</strong>.</span>
+    <button type="button" class="btn-secondary" data-ps-restore="${escAttr(entry.id)}" aria-label="Undo deleting ${escAttr(entry.name)}">Undo</button>
+  </div>`;
+}
+
+function psFocusUndo(id) {
+  document.querySelector(`[data-ps-restore="${CSS.escape(id)}"]`)?.focus();
+}
+
+async function psReloadAfterRestore(kind) {
+  if (kind === 'evening') return psReloadEvening();
+  const res = await fetch(`/api/public-signage/${kind}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const events = (await res.json()).events || [];
+  if (kind === 'manual') {
+    psManualLocal = keepUnsavedCards(psManualLocal, events.map(e => ({ ...e, _dirty: false, _new: false })));
+    renderPsManualList();
+  } else {
+    psSpecialLocal = keepUnsavedCards(psSpecialLocal, events.map(e => attachPsSpecialSaved({ ...e, _dirty: false, _new: false })));
+    renderPsSpecialList();
+  }
+}
+
+// Puts the keyboard back on the card that has just returned.
+function psFocusRestored({ kind, id }) {
+  const safe = CSS.escape(id);
+  const index = psManualLocal.findIndex(e => e.id === id);
+  document.querySelector({
+    manual: `#ps-manual-list [data-ps-delete="${index}"]`,
+    special: `#ps-special-list [data-ps-special-id="${safe}"] [data-ps-special-delete]`,
+    evening: `#ps-evening-list [data-pse-id="${safe}"] [data-pse-action="edit"]`,
+  }[kind])?.focus();
+}
+
+tabPanels.public.addEventListener('click', async e => {
+  const button = e.target.closest('[data-ps-restore]');
+  if (!button) return;
+  const entry = psDeleted.find(d => d.id === button.dataset.psRestore);
+  if (!entry) return;
+  dismissErrors(entry.kind);
+  button.disabled = true;
+  spinner.hidden = false;
+  try {
+    const res = await fetch(`/api/public-signage/restore/${encodeURIComponent(entry.id)}`, { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    // 410: the server no longer has it, so the line goes too.
+    if (!res.ok && res.status !== 410) throw new Error(data.error || `HTTP ${res.status}`);
+    psDeleted.splice(psDeleted.indexOf(entry), 1);
+    await psReloadAfterRestore(entry.kind);
+    if (res.ok) {
+      notify(`Restored ${entry.name}.`, 'success');
+      psFocusRestored(entry);
+    } else {
+      notify(data.error, 'error', entry.kind);
+    }
+    await refreshPsTodayView();
+  } catch (err) {
+    button.disabled = false;
+    notify(`Undo failed: ${err.message}`, 'error', entry.kind);
+  } finally {
+    spinner.hidden = true;
+  }
+});
+
 // ---------- Special events ----------
 
 let psSpecialLocal = [];
@@ -1505,11 +1725,12 @@ function attachPsSpecialSaved(ev) {
 
 function renderPsSpecialList() {
   const list = document.getElementById('ps-special-list');
-  if (psSpecialLocal.length === 0) {
+  const deleted = psDeletedOf('special', psSpecialLocal);
+  if (psSpecialLocal.length === 0 && deleted.length === 0) {
     list.innerHTML = `<div class="ps-empty">No special events yet. Click <strong>+ Add special event</strong> to add one.</div>`;
     return;
   }
-  list.innerHTML = psSpecialLocal.map((ev, idx) => {
+  const blocks = psSpecialLocal.map((ev, idx) => ({ id: ev.id, html: (() => {
     const stateCls = ev._new ? 'ps-new' : (ev._dirty ? 'ps-dirty' : '');
     const hiddenCls = ev.hidden ? 'ps-special-hidden' : '';
     const cls = [stateCls, hiddenCls].filter(Boolean).join(' ');
@@ -1518,12 +1739,12 @@ function renderPsSpecialList() {
       ev.transparent ? 'preview-transparent' : 'preview-framed',
       ev.fit === 'contain' ? 'preview-contain' : 'preview-cover',
     ].join(' ');
-    const dropzone = `<div class="ps-special-dropzone" data-ps-special-filepick="${idx}" data-ps-special-droptarget="${idx}" data-tooltip="Drag an image here, or click to browse">
-        <div class="ps-special-dropzone-icon">⬆</div>
-        <div class="ps-special-dropzone-main">Drag image here</div>
-        <div class="ps-special-dropzone-sub">or click to browse</div>
-        <div class="ps-special-dropzone-dims">480 × 640 · 3:4</div>
-      </div>`;
+    const dropzone = `<button type="button" class="ps-special-dropzone" data-ps-special-filepick="${idx}" data-ps-special-droptarget="${idx}" data-tooltip="Drag an image here, or click to browse" aria-label="Add an image: drag it here, or press to browse. Best size 480 by 640.">
+        <span class="ps-special-dropzone-icon">⬆</span>
+        <span class="ps-special-dropzone-main">Drag image here</span>
+        <span class="ps-special-dropzone-sub">or click to browse</span>
+        <span class="ps-special-dropzone-dims">480 × 640 · 3:4</span>
+      </button>`;
     const overlayButtons = `<button type="button" class="ps-special-img-action ps-special-img-replace" data-ps-special-filepick="${idx}" data-tooltip="Replace image" aria-label="Replace image">⇆</button><button type="button" class="ps-special-img-action ps-special-img-remove" data-ps-special-removeimg="${idx}" data-tooltip="Remove image" aria-label="Remove image">✕</button>`;
     const imgPreview = ev._pendingImagePreviewUrl
       ? `<img src="${esc(ev._pendingImagePreviewUrl)}" alt="" />${overlayButtons}`
@@ -1538,7 +1759,7 @@ function renderPsSpecialList() {
     const hiddenBadge = ev.hidden ? '<span class="ps-special-hidden-badge">Hidden</span>' : '';
     return `
       <div class="ps-special-card ${cls}" data-ps-special-index="${idx}" data-ps-special-id="${esc(ev.id || '')}"${ev._new ? '' : ' draggable="true"'}>
-        ${ev._new ? '<div class="ps-special-drag-handle ps-special-drag-disabled"></div>' : '<div class="ps-special-drag-handle" data-tooltip="Drag to reorder" aria-label="Drag to reorder">⋮⋮</div>'}
+        ${ev._new ? '<div class="ps-special-drag-handle ps-special-drag-disabled"></div>' : `<div class="ps-special-drag-handle" role="button" tabindex="0" data-tooltip="Drag, or press ↑ ↓ to move" aria-label="Move ${escAttr(ev.title || 'untitled event')}: press the up or down arrow">⋮⋮</div>`}
         <div class="ps-special-preview-col">
           <div class="${previewCls}">${imgPreview}${hiddenBadge}</div>
           ${pendingCaption}
@@ -1574,14 +1795,20 @@ function renderPsSpecialList() {
           <div class="ps-field-actions">
             ${ev._new
               ? `<button class="btn-secondary" data-ps-special-cancel="${idx}" data-tooltip="Discard and remove this new event">Cancel</button><button class="btn-primary" data-ps-special-save="${idx}" data-tooltip="Save this event to the signage">Save event</button>`
-              : `<button class="btn-danger" data-ps-special-delete="${idx}" data-tooltip="Permanently delete this event">Delete event</button><button class="btn-secondary ps-special-dup-btn" data-ps-special-duplicate="${idx}" data-tooltip="Duplicate this event card">Duplicate event</button><button class="btn-secondary ps-special-hide-btn" data-ps-special-toggle-hide="${idx}" data-tooltip="${ev.hidden ? 'Make this event visible on the public display' : 'Hide this event from the public display'}">${ev.hidden ? 'Unhide event' : 'Hide event'}</button>`
+              : `<button class="btn-secondary" data-ps-special-duplicate="${idx}" data-tooltip="Duplicate this event card">Duplicate event</button><button class="btn-secondary ps-special-hide-btn" data-ps-special-toggle-hide="${idx}" data-tooltip="${ev.hidden ? 'Make this event visible on the public display' : 'Hide this event from the public display'}">${ev.hidden ? 'Unhide event' : 'Hide event'}</button><button class="btn-danger ps-special-delete-btn" data-ps-special-delete="${idx}" data-tooltip="Delete this event">Delete event</button>`
             }
           </div>
           ${!ev._new && ev._dirty ? `<div class="ps-field-actions ps-field-actions-dirty"><span class="ps-dirty-note ps-dirty-note-left">unsaved changes</span><button class="btn-primary ps-special-save-btn" data-ps-special-save="${idx}" data-tooltip="Save changes to this event">Save changes</button><button class="btn-danger ps-special-undo-btn" data-ps-special-undo="${idx}" data-tooltip="Discard unsaved changes and revert to the last saved version">Undo changes</button></div>` : ''}
         </div>
       </div>
     `;
-  }).join('');
+  })() }));
+  // Latest first, so each goes back in front of whatever followed it when it was deleted.
+  deleted.reverse().forEach(entry => {
+    const at = blocks.findIndex(block => entry.after.includes(block.id));
+    blocks.splice(at === -1 ? blocks.length : at, 0, { id: entry.id, html: psDeletedHtml(entry) });
+  });
+  list.innerHTML = blocks.map(block => block.html).join('');
 }
 
 function markPsSpecialDirty(idx) {
@@ -1635,6 +1862,11 @@ psSpecialFilePicker.accept = 'image/jpeg,image/png,image/webp';
 psSpecialFilePicker.style.cssText = 'position:absolute;width:0;height:0;opacity:0;pointer-events:none';
 document.body.appendChild(psSpecialFilePicker);
 
+// A re-render drops keyboard focus; put it back on the card's image control.
+function focusPsSpecialImage(idx) {
+  document.querySelector(`#ps-special-list [data-ps-special-filepick="${idx}"]`)?.focus();
+}
+
 function applyPsSpecialPendingImage(idx, file) {
   if (idx < 0 || !psSpecialLocal[idx] || !file) return;
   if (!file.type || !file.type.startsWith('image/')) {
@@ -1661,6 +1893,7 @@ psSpecialFilePicker.addEventListener('change', () => {
   const file = psSpecialFilePicker.files && psSpecialFilePicker.files[0];
   psSpecialFilePicker.value = '';
   applyPsSpecialPendingImage(idx, file);
+  if (file) focusPsSpecialImage(idx);
 });
 
 (function wirePsSpecialDragDrop() {
@@ -1824,13 +2057,14 @@ document.getElementById('ps-special-list').addEventListener('click', async e => 
     psSpecialLocal[idx]._pendingImageName = '';
     psSpecialLocal[idx]._dirty = true;
     renderPsSpecialList();
+    focusPsSpecialImage(idx);
     return;
   }
 
   if (deleteBtn) {
     const idx = parseInt(deleteBtn.dataset.psSpecialDelete, 10);
     const ev = psSpecialLocal[idx];
-    if (!confirm(`Delete "${ev.title || '(untitled)'}"? This cannot be undone.`)) return;
+    if (!confirm(`Delete "${ev.title || '(untitled)'}"? You can undo this until you reload the page.`)) return;
     spinner.hidden = false;
     try {
       const res = await fetch(`/api/public-signage/special/${encodeURIComponent(ev.id)}`, { method: 'DELETE' });
@@ -1838,9 +2072,13 @@ document.getElementById('ps-special-list').addEventListener('click', async e => 
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error || `HTTP ${res.status}`);
       }
+      const following = [...deleteBtn.closest('.ps-special-card').parentElement.children];
+      const after = following.slice(following.indexOf(deleteBtn.closest('.ps-special-card')) + 1)
+        .map(el => el.dataset.psSpecialId || el.dataset.psDeleted).filter(Boolean);
       psSpecialLocal.splice(idx, 1);
+      psRememberDeleted({ kind: 'special', id: ev.id, name: ev.title, after });
       renderPsSpecialList();
-      notify('Event deleted.', 'success');
+      psFocusUndo(ev.id);
     } catch (err) {
       notify(`Delete failed: ${err.message}`, 'error', 'special');
     } finally {
@@ -2072,9 +2310,32 @@ document.getElementById('btn-ps-save-lists').addEventListener('click', async () 
     if (after) insertAt += 1;
     psSpecialLocal.splice(insertAt, 0, moved);
     renderPsSpecialList();
+    await savePsSpecialOrder('Order saved.');
+  });
 
+  // Keyboard reorder: up and down arrows on a card's drag handle.
+  list.addEventListener('keydown', async (e) => {
+    const handle = e.target.closest('.ps-special-drag-handle[role="button"]');
+    if (!handle || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    e.preventDefault();
+    const id = handle.closest('.ps-special-card').dataset.psSpecialId;
+    const saved = psSpecialLocal.filter(ev => !ev._new);
+    const from = saved.findIndex(ev => ev.id === id);
+    const to = from + (e.key === 'ArrowUp' ? -1 : 1);
+    if (from === -1 || to < 0 || to >= saved.length) return;
+    const a = psSpecialLocal.indexOf(saved[from]);
+    const b = psSpecialLocal.indexOf(saved[to]);
+    [psSpecialLocal[a], psSpecialLocal[b]] = [psSpecialLocal[b], psSpecialLocal[a]];
+    renderPsSpecialList();
+    list.querySelector(`[data-ps-special-id="${CSS.escape(id)}"] .ps-special-drag-handle`)?.focus();
+    await savePsSpecialOrder(`Moved to ${to + 1} of ${saved.length}. Order saved.`);
+  });
+
+  async function savePsSpecialOrder(message) {
     const ids = psSpecialLocal.filter(ev => !ev._new).map(ev => ev.id);
     dismissErrors('special');
+    // Only the latest "moved" notice is worth keeping when a key is pressed repeatedly.
+    document.querySelectorAll('#notices [data-topic="special-order"]').forEach(n => n.remove());
     try {
       const res = await fetch('/api/public-signage/special/order', {
         method: 'PUT',
@@ -2085,12 +2346,12 @@ document.getElementById('btn-ps-save-lists').addEventListener('click', async () 
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error || `HTTP ${res.status}`);
       }
-      notify('Order saved.', 'success');
+      notify(message, 'success', 'special-order');
     } catch (err) {
       notify(`Reorder failed: ${err.message}. Reloading from server.`, 'error', 'special');
       loadPublicSignage();
     }
-  });
+  }
 })();
 
 // ---------- Evening events ----------
@@ -2099,6 +2360,7 @@ let psEveningList = [];
 let psEveningDraft = null;   // working copy of the event being edited (id: null while new)
 let psEveningDirty = false;
 let psEveningCopyId = null;  // event whose "copy to date" row is open
+const psEveningDescOpen = new WeakSet();   // programs whose empty description box was asked for
 
 function escAttr(v) {
   return esc(v).replace(/"/g, '&quot;');
@@ -2149,12 +2411,28 @@ function psEveningSummaryHtml(ev) {
   `;
 }
 
-function psEveningEditorHtml() {
-  const d = psEveningDraft;
-  const field = (label, name, type, value, list) => `
+function psEveningProgramField(label, name, type, value, list) {
+  return `
     <label class="ps-field ps-pse-${name}"><span>${label}</span>
       <input type="${type}" data-psep="${name}" value="${escAttr(value)}"${list ? ` list="${list}"` : ''}>
     </label>`;
+}
+
+const psEveningDescField = value => psEveningProgramField('Description (optional)', 'description', 'text', value);
+
+function psEveningDraftTitle() {
+  if (!psEveningDraft.id) return 'New evening event';
+  return `Editing ${psEveningDraft.name.trim() || 'evening event'}`;
+}
+
+function updatePsEveningDirtyNotes() {
+  const dirty = Boolean(psEveningDraft && psEveningDirty);
+  document.querySelectorAll('#ps-evening-dirty, [data-pse-dirty]').forEach(el => { el.hidden = !dirty; });
+}
+
+function psEveningEditorHtml() {
+  const d = psEveningDraft;
+  const field = psEveningProgramField;
   const programs = d.programs.map((p, i) => `
     <div class="ps-evening-program" data-pse-index="${i}">
       ${field('Start', 'startTime', 'time', p.startTime)}
@@ -2164,7 +2442,9 @@ function psEveningEditorHtml() {
       ${field('Category', 'category', 'text', p.category, 'ps-categories')}
       ${field('Presenter', 'presenter', 'text', p.presenter, 'ps-presenters')}
       <button class="btn-row-remove" data-pse-action="remove-program" title="Remove program" aria-label="Remove program">✕</button>
-      ${field('Description (optional)', 'description', 'text', p.description)}
+      ${p.description || psEveningDescOpen.has(p)
+        ? psEveningDescField(p.description)
+        : '<button type="button" class="ps-evening-add-desc" data-pse-action="show-description">+ Description</button>'}
     </div>`).join('');
   const head = (label, name, type) => `
     <label class="ps-field"><span>${label}</span>
@@ -2172,6 +2452,14 @@ function psEveningEditorHtml() {
     </label>`;
   return `
     <div class="ps-evening-card ps-evening-editor">
+      <div class="ps-evening-bar">
+        <div class="ps-evening-bar-title">
+          <strong>${esc(psEveningDraftTitle())}</strong>
+          <span class="ps-dirty-note" data-pse-dirty hidden>unsaved changes</span>
+        </div>
+        <button class="btn-secondary" data-pse-action="cancel">Cancel</button>
+        <button class="btn-primary" data-pse-action="save">Save event</button>
+      </div>
       <div class="ps-evening-head">
         ${head('Event name', 'name', 'text')}
         ${head('Date', 'date', 'date')}
@@ -2182,9 +2470,6 @@ function psEveningEditorHtml() {
       ${programs || '<div class="ps-empty">No programs yet.</div>'}
       <div class="ps-evening-actions">
         <button class="btn-secondary" data-pse-action="add-program">+ Add program</button>
-        <span class="ps-evening-spacer"></span>
-        <button class="btn-secondary" data-pse-action="cancel">Cancel</button>
-        <button class="btn-primary" data-pse-action="save">Save event</button>
       </div>
     </div>
   `;
@@ -2192,10 +2477,13 @@ function psEveningEditorHtml() {
 
 function renderPsEveningList() {
   const list = document.getElementById('ps-evening-list');
-  const sorted = [...psEveningList].sort((a, b) => a.date.localeCompare(b.date));
+  const sorted = [...psEveningList, ...psDeletedOf('evening', psEveningList)].sort((a, b) => a.date.localeCompare(b.date));
   const upcoming = sorted.filter(e => e.date >= psTodayISO);
   const past = sorted.filter(e => e.date < psTodayISO).reverse();
-  const card = ev => (psEveningDraft && psEveningDraft.id === ev.id ? psEveningEditorHtml() : psEveningSummaryHtml(ev));
+  const card = ev => {
+    if (ev.deleted) return psDeletedHtml(ev);
+    return psEveningDraft && psEveningDraft.id === ev.id ? psEveningEditorHtml() : psEveningSummaryHtml(ev);
+  };
   const wasOpen = !!list.querySelector('details[open]');
   const pastOpen = wasOpen || (psEveningDraft && past.some(e => e.id === psEveningDraft.id));
 
@@ -2203,9 +2491,15 @@ function renderPsEveningList() {
   html += upcoming.map(card).join('');
   if (!html) html = '<div class="ps-empty">No upcoming evening events.</div>';
   if (past.length) {
-    html += `<details class="ps-evening-past"${pastOpen ? ' open' : ''}><summary>Past events (${past.length})</summary>${past.map(card).join('')}</details>`;
+    html += `<details class="ps-evening-past"${pastOpen ? ' open' : ''}><summary>Past events (${past.filter(e => !e.deleted).length})</summary>${past.map(card).join('')}</details>`;
   }
   list.innerHTML = html;
+  const coming = upcoming.filter(e => !e.deleted);
+  const next = coming[0];
+  document.getElementById('ps-evening-hint').textContent = next
+    ? `${coming.length} upcoming · next: ${next.name}, ${next.date === psTodayISO ? 'tonight' : psDateLabel(next.date)}`
+    : 'None coming up';
+  updatePsEveningDirtyNotes();
   renderPsTonight();
 }
 
@@ -2225,6 +2519,18 @@ async function psEveningRequest(url, method, body) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.details ? data.details.join('\n') : (data.error || `HTTP ${res.status}`));
   return data;
+}
+
+// Closing the editor shortens the page and drops its buttons, so bring the section back
+// into view and put the keyboard on the event that was being edited.
+function psReturnFromEditor(date) {
+  const section = document.getElementById('ps-sec-evening');
+  if (section.getBoundingClientRect().top < psJumpNav.offsetHeight) psJumpTo(section);
+  const ev = psEveningList.find(x => x.date === date);
+  const target = ev
+    ? document.querySelector(`#ps-evening-list [data-pse-id="${CSS.escape(ev.id)}"] [data-pse-action="edit"]`)
+    : document.getElementById('btn-ps-add-evening');
+  target?.focus({ preventScroll: true });
 }
 
 async function psReloadEvening() {
@@ -2249,6 +2555,10 @@ document.getElementById('ps-evening-list').addEventListener('input', e => {
   else if (prog) psEveningDraft.programs[Number(prog.closest('[data-pse-index]').dataset.pseIndex)][prog.dataset.psep] = prog.value;
   else return;
   psEveningDirty = true;
+  if (top?.dataset.pse === 'name') {
+    e.currentTarget.querySelector('.ps-evening-bar-title strong').textContent = psEveningDraftTitle();
+  }
+  updatePsEveningDirtyNotes();
 });
 
 document.getElementById('ps-evening-list').addEventListener('click', async e => {
@@ -2258,6 +2568,14 @@ document.getElementById('ps-evening-list').addEventListener('click', async e => 
   const card = btn.closest('[data-pse-id]');
   const id = card ? card.dataset.pseId : null;
   const url = id ? `/api/public-signage/evening/${encodeURIComponent(id)}` : null;
+  if (action === 'show-description') {
+    const row = btn.closest('[data-pse-index]');
+    psEveningDescOpen.add(psEveningDraft.programs[Number(row.dataset.pseIndex)]);
+    btn.insertAdjacentHTML('afterend', psEveningDescField(''));
+    btn.remove();
+    row.querySelector('[data-psep="description"]').focus();
+    return;
+  }
   if (['save', 'cancel', 'edit', 'copy-confirm', 'copy-cancel', 'delete'].includes(action)) dismissErrors('evening');
   if (action === 'save') {
     const editor = btn.closest('.ps-evening-editor');
@@ -2276,7 +2594,11 @@ document.getElementById('ps-evening-list').addEventListener('click', async e => 
     psEveningDraft.programs.splice(Number(btn.closest('[data-pse-index]').dataset.pseIndex), 1);
     psEveningDirty = true;
   } else if (action === 'cancel') {
+    const date = psEveningList.find(ev => ev.id === psEveningDraft.id)?.date;   // as saved, not as typed
     if (!psDiscardEveningDraft()) return;
+    renderPsEveningList();
+    psReturnFromEditor(date);
+    return;
   } else if (action === 'edit') {
     if (!psDiscardEveningDraft()) return;
     psEveningDraft = JSON.parse(JSON.stringify(psEveningList.find(ev => ev.id === id)));
@@ -2287,6 +2609,8 @@ document.getElementById('ps-evening-list').addEventListener('click', async e => 
     psEveningCopyId = null;
   } else {
     spinner.hidden = false;
+    let savedDate = null;
+    let deletedId = null;
     try {
       if (action === 'save') {
         const { id: draftId, ...payload } = psEveningDraft;
@@ -2297,6 +2621,7 @@ document.getElementById('ps-evening-list').addEventListener('click', async e => 
         );
         psEveningDraft = null;
         psEveningDirty = false;
+        savedDate = payload.date;
         notify('Evening event saved.', 'success');
       } else if (action === 'copy-confirm') {
         const date = card.querySelector('[data-pse-copy-date]').value;
@@ -2305,11 +2630,14 @@ document.getElementById('ps-evening-list').addEventListener('click', async e => 
         notify(`Copied to ${psDateLabel(date)}.`, 'success');
       } else if (action === 'delete') {
         const ev = psEveningList.find(x => x.id === id);
-        if (!confirm(`Delete "${ev.name}" on ${psDateLabel(ev.date)}? This cannot be undone.`)) return;
+        if (!confirm(`Delete "${ev.name}" on ${psDateLabel(ev.date)}? You can undo this until you reload the page.`)) return;
         await psEveningRequest(url, 'DELETE');
-        notify('Evening event deleted.', 'success');
+        psRememberDeleted({ kind: 'evening', id, name: ev.name, date: ev.date });
+        deletedId = id;
       }
       await psReloadEvening();
+      if (savedDate) psReturnFromEditor(savedDate);
+      if (deletedId) psFocusUndo(deletedId);
     } catch (err) {
       notify(`Evening event: ${err.message}`, 'error', 'evening');
     } finally {
@@ -2335,14 +2663,20 @@ function renderPsTonight() {
   const switches = Boolean(ev && ev.programs.length);   // the sign needs a program to switch
   const from = ev ? psTimeTo12(ev.switchAt) : '';
   const to = ev ? psTimeTo12(ev.endsAt) : '';
+  const d = new Date();
+  const now = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const ended = switches && now >= ev.endsAt;
+  const showing = switches && !ended && now >= ev.switchAt;
 
   document.getElementById('ps-tonight').hidden = !ev;
-  document.getElementById('ps-today-sub').textContent = switches
-    ? `The sign shows daytime events until ${from}, then the evening event until ${to}.`
-    : PS_TODAY_HELP;
+  let sub = PS_TODAY_HELP;
+  if (ended) sub = `The evening event ended at ${to}. The sign is back on the daytime schedule.`;
+  else if (showing) sub = `The sign is showing the evening event until ${to}.`;
+  else if (switches) sub = `The sign shows daytime events until ${from}, then the evening event until ${to}.`;
+  document.getElementById('ps-today-sub').textContent = sub;
 
   document.querySelectorAll('#ps-today-body tr[data-start]').forEach(tr => {
-    const covered = switches && tr.dataset.start >= ev.switchAt && tr.dataset.start < ev.endsAt;
+    const covered = switches && !ended && tr.dataset.start >= ev.switchAt && tr.dataset.start < ev.endsAt;
     tr.classList.toggle('ps-row-offsign', covered);
     tr.querySelector('.ps-offsign-note').textContent = covered ? `Leaves the sign at ${from}` : '';
   });
@@ -2364,18 +2698,16 @@ function renderPsTonight() {
   ].join('');
 
   if (!ev) return;
-  const d = new Date();
-  const now = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   const count = `${ev.programs.length} program${ev.programs.length === 1 ? '' : 's'}`;
   let title = `Tonight at ${from} the sign switches to ${ev.name}`;
   let meta = `${count}, ends ${to}`;
   if (!switches) {
     title = `Tonight’s event, ${ev.name}, has no programs`;
     meta = 'The sign will not switch until you add one.';
-  } else if (now >= ev.endsAt) {
+  } else if (ended) {
     title = `${ev.name} ended at ${to}`;
     meta = 'The sign is back on the daytime schedule.';
-  } else if (now >= ev.switchAt) {
+  } else if (showing) {
     title = `The sign is showing ${ev.name} now`;
     meta = `${count}, until ${to}`;
   }
@@ -2392,15 +2724,28 @@ setInterval(renderPsTonight, 30 * 1000);   // the banner's wording follows the c
 const psJumpNav = document.querySelector('.ps-jump');
 const psJumpButtons = [...psJumpNav.querySelectorAll('[data-jump]')];
 
+// The evening editor's Save bar sits just under the jump links, which wrap on narrow screens.
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty('--ps-jump-h', `${psJumpNav.offsetHeight}px`);
+}).observe(psJumpNav);
+
 function psScrollTo(top) {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   window.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' });
 }
 
+const psJumpTop = el => el.getBoundingClientRect().top + window.scrollY - psJumpNav.offsetHeight - 8;
+
 function psJumpTo(el) {
-  if (!el) return;
-  psScrollTo(el.getBoundingClientRect().top + window.scrollY - psJumpNav.offsetHeight - 8);
+  if (el) psScrollTo(psJumpTop(el));
 }
+
+// The jump button just pressed, and where its scroll ends. A short section near the bottom
+// can't reach the top of the window, so position alone would highlight the wrong button.
+let psChosen = null;
+['wheel', 'touchstart', 'mousedown', 'keydown'].forEach(type => {
+  window.addEventListener(type, () => { psChosen = null; }, { passive: true, capture: true });
+});
 
 function psMarkJump() {
   if (!tabPanels.public.classList.contains('active')) return;
@@ -2411,23 +2756,44 @@ function psMarkJump() {
   });
   const atBottom = window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
   if (atBottom) current = psJumpButtons[psJumpButtons.length - 1];
+  if (psChosen) {
+    const there = Math.abs(window.scrollY - psChosen.top) < 3;
+    if (there) psChosen.arrived = true;
+    if (there || !psChosen.arrived) current = psChosen.button;
+    else psChosen = null;   // scrolled on from there
+  }
   psJumpButtons.forEach(b => b === current ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current'));
 }
-window.addEventListener('scroll', psMarkJump, { passive: true });
+let psScrollRest = 0;
+window.addEventListener('scroll', () => {
+  psMarkJump();
+  // Scrolling that stops short of the chosen spot (cut off, or the page changed height)
+  // goes back to highlighting by position.
+  clearTimeout(psScrollRest);
+  psScrollRest = setTimeout(() => {
+    if (!psChosen || psChosen.arrived) return;
+    psChosen = null;
+    psMarkJump();
+  }, 300);
+}, { passive: true });
 
 psJumpNav.addEventListener('click', e => {
   const btn = e.target.closest('[data-jump]');
   if (!btn) return;
-  // Today means the very top, so the header and tonight's banner are in view too.
-  if (btn.dataset.jump === 'ps-sec-today') { psScrollTo(0); return; }
   const target = document.getElementById(btn.dataset.jump);
   if (target.tagName === 'DETAILS') target.open = true;
-  psJumpTo(target);
+  // Today means the very top, so the header and tonight's banner are in view too.
+  const top = btn.dataset.jump === 'ps-sec-today' ? 0 : psJumpTop(target);
+  const lowest = document.documentElement.scrollHeight - window.innerHeight;
+  psChosen = { button: btn, top: Math.max(0, Math.min(top, lowest)), arrived: false };
+  psMarkJump();
+  psScrollTo(top);
 });
 
 document.getElementById('btn-ps-tonight-edit').addEventListener('click', () => {
   const ev = psTonightEvent();
   if (!ev) return;
+  document.getElementById('ps-sec-evening').open = true;
   const editing = () => Boolean(psEveningDraft && psEveningDraft.id === ev.id);
   if (!editing()) {
     document.querySelector(`#ps-evening-list [data-pse-id="${CSS.escape(ev.id)}"] [data-pse-action="edit"]`)?.click();

@@ -1,7 +1,7 @@
 const express = require('express');
 const multer = require('multer');
 const { parseCSV } = require('../src/csvParser');
-const { readScheduleTime } = require('../public/admin/schedule-time');
+const { readScheduleTime, hasOnlyTime } = require('../public/admin/schedule-time');
 const store = require('../src/scheduleStore');
 const { filterAndMerge } = require('../src/displayFilter');
 const scraper = require('../src/publicScheduleScraper');
@@ -42,6 +42,11 @@ router.post('/schedule/publish', (req, res) => {
     const more = unreadable.length > 3 ? ` and ${unreadable.length - 3} more` : '';
     return res.status(400).json({ error: `Check these times: ${unreadable.slice(0, 3).join('; ')}${more}` });
   }
+  const empty = normalized.filter(hasOnlyTime);
+  if (empty.length) {
+    const times = empty.slice(0, 3).map(row => row.startTime).join(', ');
+    return res.status(400).json({ error: `These rows have a time and nothing else: ${times}. Fill them in or remove them.` });
+  }
   const data = store.write(normalized, publishedBy || 'admin');
   const lists = mode === 'replace'
     ? scheduleListsStore.replaceFromRows(normalized)
@@ -50,7 +55,20 @@ router.post('/schedule/publish', (req, res) => {
 });
 
 router.get('/schedule', (req, res) => {
-  res.json(store.read());
+  const { wiped, ...schedule } = store.read();
+  res.json(schedule);
+});
+
+// Both of these must come before /schedule/:display, which would otherwise take the path.
+router.get('/schedule/wiped', (req, res) => {
+  const wiped = store.wipedSchedule();
+  res.json({ wiped: wiped ? { wipedAt: wiped.wipedAt, count: wiped.rows.length } : null });
+});
+
+router.post('/schedule/restore', (req, res) => {
+  const wiped = store.restore();
+  if (!wiped) return res.status(409).json({ error: 'There is no wiped schedule to restore. A new one may have been published.' });
+  res.json({ ok: true, count: wiped.rows.length, lists: scheduleListsStore.mergeLists(wiped.lists) });
 });
 
 router.get('/schedule/lists', (req, res) => {
@@ -73,7 +91,7 @@ router.get('/schedule/:display', (req, res) => {
 });
 
 router.delete('/schedule', (req, res) => {
-  store.clear();
+  store.clear(scheduleListsStore.read());
   const lists = scheduleListsStore.resetToPermanentOnly();
   res.json({ ok: true, lists });
 });
@@ -256,6 +274,14 @@ router.delete('/public-signage/evening/:id', (req, res) => {
 
 router.post('/public-signage/evening/:id/copy', (req, res) => {
   sendEvening(res, publicStore.copyEvening(req.params.id, (req.body || {}).date), 201);
+});
+
+// Undo for a deleted manual, special or evening event
+router.post('/public-signage/restore/:id', (req, res) => {
+  const result = publicStore.restoreDeleted(req.params.id);
+  if (result.gone) return res.status(410).json({ error: "This can't be undone any more: the server has restarted since. Add the event again." });
+  if (!result.ok) return res.status(409).json({ error: result.error });
+  res.json(result.event);
 });
 
 // Catch multer errors (e.g. LIMIT_FILE_SIZE) so they return JSON instead of HTML
