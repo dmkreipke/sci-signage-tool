@@ -281,7 +281,9 @@ function renderNowArea(current, upcoming) {
   area.style.display = 'flex';
   doneArea.style.display = 'none';
 
-  const sorted = [...current].sort((a, b) => toMin(b.endTime) - toMin(a.endTime));
+  // Staff-starred (priority) programs get the cards first; then longest-remaining first.
+  const sorted = [...current].sort((a, b) =>
+    (b.priority ? 1 : 0) - (a.priority ? 1 : 0) || toMin(b.endTime) - toMin(a.endTime));
   // 3 or more at once: a 2x2 grid of smaller cards (4 max, the rest go in "Also running").
   const useGrid = sorted.length >= 3;
   const primary = sorted.slice(0, useGrid ? 4 : 2);

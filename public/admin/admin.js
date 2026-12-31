@@ -1298,7 +1298,7 @@ function renderPsTodayTable(data) {
         ${toggleCell}
         <td>${badge}</td>
         <td>${esc(psTimeTo12(ev.startTime))} – ${esc(psTimeTo12(ev.endTime))}</td>
-        <td>${esc(ev.title)}<div class="ps-offsign-note"></div></td>
+        <td><button type="button" class="ps-priority-btn tooltip-right${ev.priority ? ' on' : ''}" aria-pressed="${ev.priority ? 'true' : 'false'}" aria-label="Priority: ${esc(ev.title).replace(/"/g, '&quot;')}" data-tooltip="Priority: when several programs run at once, every showing of this program today gets a big card first" data-ps-priority-title="${esc(ev.title).replace(/"/g, '&quot;')}">★</button>${esc(ev.title)}<div class="ps-offsign-note"></div></td>
         <td>${esc(ev.location)}</td>
         <td>${esc(ev.category || '')}</td>
         ${presenterCell}
@@ -1433,6 +1433,30 @@ function parsePsList(textareaId) {
 }
 
 // Handlers
+document.getElementById('ps-today-body').addEventListener('click', async e => {
+  const btn = e.target.closest('button[data-ps-priority-title]');
+  if (!btn) return;
+  const title = btn.getAttribute('data-ps-priority-title');
+  const on = btn.getAttribute('aria-pressed') !== 'true';
+  // Priority covers every showing of the same program today, so flip all its stars together.
+  const same = [...document.querySelectorAll('#ps-today-body button[data-ps-priority-title]')]
+    .filter(b => b.getAttribute('data-ps-priority-title').trim().toLowerCase() === title.trim().toLowerCase());
+  const setState = v => same.forEach(b => { b.classList.toggle('on', v); b.setAttribute('aria-pressed', v ? 'true' : 'false'); });
+  setState(on);
+  try {
+    const res = await fetch('/api/public-signage/priority', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date: psTodayISO, title, priority: on }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    notify(on ? `Priority on for ${title} today: it gets a big card first.` : `Priority off for ${title}.`, 'success');
+  } catch (err) {
+    setState(!on);
+    notify(`Failed to update priority: ${err.message}`);
+  }
+});
+
 document.getElementById('ps-today-body').addEventListener('change', async e => {
   const input = e.target.closest('input[data-ps-hide-sig]');
   if (input) {

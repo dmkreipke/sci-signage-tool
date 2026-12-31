@@ -111,9 +111,10 @@ router.get('/public-signage/today', (req, res) => {
         const sig = publicStore.signatureFor(ev);
         return { ...ev, hidden: hiddenSet.has(sig), presenter: presenterMap[sig] || '' };
       });
-  const merged = [...website, ...manual].sort((a, b) =>
-    a.startTime.localeCompare(b.startTime)
-  );
+  const prioritySet = publicStore.getPrioritySignatures(cached.today);
+  const merged = [...website, ...manual]
+    .map(ev => ({ ...ev, priority: prioritySet.has(publicStore.priorityKey(ev.title)) }))
+    .sort((a, b) => a.startTime.localeCompare(b.startTime));
 
   res.json({
     generatedAt: new Date().toISOString(),
@@ -174,6 +175,13 @@ router.delete('/public-signage/manual/:id', (req, res) => {
 router.put('/public-signage/hidden', (req, res) => {
   const { date, signature, hidden } = req.body || {};
   const result = publicStore.setHidden(date, signature, Boolean(hidden));
+  if (!result.ok) return res.status(400).json({ error: 'Invalid request', details: result.errors });
+  res.json({ ok: true });
+});
+
+router.put('/public-signage/priority', (req, res) => {
+  const { date, title, priority } = req.body || {};
+  const result = publicStore.setPriority(date, title, Boolean(priority));
   if (!result.ok) return res.status(400).json({ error: 'Invalid request', details: result.errors });
   res.json({ ok: true });
 });

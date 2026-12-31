@@ -26,6 +26,7 @@ const DEFAULTS = {
   specialEvents: [],
   eveningEvents: [],
   hiddenWebsiteEvents: {},
+  priorityEvents: {},
   presenterOverrides: {},
 };
 
@@ -98,6 +99,7 @@ function read() {
       categories: Array.isArray(parsed.categories) ? parsed.categories : DEFAULTS.categories,
       presenters: Array.isArray(parsed.presenters) ? parsed.presenters : DEFAULTS.presenters,
       hiddenWebsiteEvents: normalizeHiddenMap(parsed.hiddenWebsiteEvents),
+      priorityEvents: normalizeHiddenMap(parsed.priorityEvents),
       presenterOverrides: normalizePresenterMap(parsed.presenterOverrides),
     };
   } catch {
@@ -439,7 +441,9 @@ function getHiddenSignatures(dateISO) {
   return new Set(list);
 }
 
-function setHidden(dateISO, signature, hidden) {
+// Add/remove a signature in one of the per-date signature maps (only that date is kept,
+// which also prunes old days).
+function toggleSignature(field, dateISO, signature, on) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateISO)) {
     return { ok: false, errors: ['date must be YYYY-MM-DD'] };
   }
@@ -448,17 +452,38 @@ function setHidden(dateISO, signature, hidden) {
   }
   const data = read();
   const pruned = {};
-  if (Array.isArray(data.hiddenWebsiteEvents[dateISO])) {
-    pruned[dateISO] = data.hiddenWebsiteEvents[dateISO].slice();
+  if (Array.isArray(data[field][dateISO])) {
+    pruned[dateISO] = data[field][dateISO].slice();
   }
   const current = new Set(pruned[dateISO] || []);
-  if (hidden) current.add(signature);
+  if (on) current.add(signature);
   else current.delete(signature);
   if (current.size) pruned[dateISO] = Array.from(current);
   else delete pruned[dateISO];
-  data.hiddenWebsiteEvents = pruned;
+  data[field] = pruned;
   writeAll(data);
   return { ok: true };
+}
+
+function setHidden(dateISO, signature, hidden) {
+  return toggleSignature('hiddenWebsiteEvents', dateISO, signature, hidden);
+}
+
+// Priority programs get the big "Now Showing" cards ahead of others running at the same time.
+// Keyed by title so every showing of a repeating program (e.g. Zap) that day is covered.
+function priorityKey(title) {
+  return String(title == null ? '' : title).trim().toLowerCase();
+}
+
+function getPrioritySignatures(dateISO) {
+  const data = read();
+  return new Set(data.priorityEvents[dateISO] || []);
+}
+
+function setPriority(dateISO, title, priority) {
+  const key = priorityKey(title);
+  if (!key) return { ok: false, errors: ['title required'] };
+  return toggleSignature('priorityEvents', dateISO, key, priority);
 }
 
 function getPresenterOverrides(dateISO) {
@@ -617,6 +642,9 @@ module.exports = {
   signatureFor,
   getHiddenSignatures,
   setHidden,
+  getPrioritySignatures,
+  priorityKey,
+  setPriority,
   getPresenterOverrides,
   setPresenter,
   listSpecial,
