@@ -331,7 +331,7 @@ function makeStripCard(ev) {
   const dur = Math.max(0, endMin - startMin);
   const sf = fmt12(startMin);
   const el = document.createElement('div');
-  el.className = 'event-card ' + catClass(ev.category) + (ev.source === 'manual' ? ' manual' : '');
+  el.className = 'event-card ' + catClass(ev.category) + (ev.source === 'manual' ? ' manual' : '') + (ev.priority ? ' priority' : '');
   el.innerHTML = `
     <div class="time-block">
       <div class="t">${sf.pretty}</div>
@@ -339,7 +339,7 @@ function makeStripCard(ev) {
       <div class="dur">${dur} MIN</div>
     </div>
     <div class="body">
-      <div class="title">${esc(ev.title)}</div>
+      <div class="title">${ev.priority ? '<span class="pri-star" aria-hidden="true">★</span>' : ''}${esc(ev.title)}</div>
       <span class="cat">${esc(ev.category || 'Program')}</span>
       <div class="loc">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
@@ -435,7 +435,8 @@ function sameUpcomingList(a, b) {
   for (let i = 0; i < a.length; i++) {
     if (a[i].startTime !== b[i].startTime ||
         a[i].endTime !== b[i].endTime ||
-        a[i].title !== b[i].title) return false;
+        a[i].title !== b[i].title ||
+        !!a[i].priority !== !!b[i].priority) return false;
   }
   return true;
 }
@@ -505,7 +506,9 @@ function render() {
     !!upcoming[0] &&
     (toMin(upcoming[0].startTime) - now) <= NEXT_UP_LOOKAHEAD_MIN;
   const dedupedUpcoming = heroBorrowsNext ? upcoming.slice(1) : upcoming;
-  const stripPool = dedupedUpcoming.slice(0, stripPerPage() * (STRIP_MAX_CARDS / STRIP_PER_PAGE));
+  // Staff-starred (priority) programs lead "Up Next"; each group stays in time order.
+  const stripOrder = [...dedupedUpcoming].sort((a, b) => (b.priority ? 1 : 0) - (a.priority ? 1 : 0));
+  const stripPool = stripOrder.slice(0, stripPerPage() * (STRIP_MAX_CARDS / STRIP_PER_PAGE));
 
   renderClock();
   renderNowArea(current, upcoming);
