@@ -506,9 +506,12 @@ function render() {
     !!upcoming[0] &&
     (toMin(upcoming[0].startTime) - now) <= NEXT_UP_LOOKAHEAD_MIN;
   const dedupedUpcoming = heroBorrowsNext ? upcoming.slice(1) : upcoming;
-  // Staff-starred (priority) programs lead "Up Next"; each group stays in time order.
-  const stripOrder = [...dedupedUpcoming].sort((a, b) => (b.priority ? 1 : 0) - (a.priority ? 1 : 0));
-  const stripPool = stripOrder.slice(0, stripPerPage() * (STRIP_MAX_CARDS / STRIP_PER_PAGE));
+  // Strip stays in time order, but staff-starred (priority) programs are always on it,
+  // even when they start later than the cut-off; the other slots fill in time order.
+  const stripCap = stripPerPage() * (STRIP_MAX_CARDS / STRIP_PER_PAGE);
+  const starred = new Set(dedupedUpcoming.filter(e => e.priority).slice(0, stripCap));
+  const others = new Set(dedupedUpcoming.filter(e => !starred.has(e)).slice(0, stripCap - starred.size));
+  const stripPool = dedupedUpcoming.filter(e => starred.has(e) || others.has(e));
 
   renderClock();
   renderNowArea(current, upcoming);
