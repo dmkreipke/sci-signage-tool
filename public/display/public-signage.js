@@ -206,38 +206,8 @@ function makeNextUpCard(ev) {
   return el;
 }
 
-// A smaller card for the 2x2 grid used when 3 or more programs run at once.
-// No description and no presenter, so four fit without crowding.
-function makeGridCard(ev) {
-  const startMin = toMin(ev.startTime);
-  const endMin = toMin(ev.endTime);
-  const now = nowMinutes();
-  const total = Math.max(1, endMin - startMin);
-  const pct = Math.max(0, Math.min(100, ((now - startMin) / total) * 100));
-  const remain = Math.max(0, endMin - now);
-  const ef = fmt12(endMin);
-  const el = document.createElement('div');
-  el.className = 'now-card grid-card ' + catClass(ev.category);
-  el.innerHTML = `
-    <div class="now-title">${esc(ev.title)}</div>
-    <div class="now-meta">
-      <div class="item"><span class="label">Location</span><span class="value">${esc(ev.location)}</span></div>
-      <div class="item"><span class="label">Ends</span><span class="value">${ef.pretty} ${ef.ampm}</span></div>
-    </div>
-    <div class="prog-wrap">
-      <div class="prog-top">
-        <span class="l">${Math.round(pct)}%</span>
-        <span class="r">${remain <= 1 ? 'Wrapping up' : `${remain} min remaining`}</span>
-      </div>
-      <div class="prog-track"><div class="prog-fill" style="width:${pct.toFixed(1)}%"></div></div>
-    </div>
-  `;
-  return el;
-}
-
-function fitNowTitle(titleEl, isCompact, isGrid) {
-  const sizes = isGrid ? [52, 46, 40, 36, 32, 28]
-    : isCompact ? [56, 48, 42, 38, 34] : [96, 84, 72, 64, 56, 48];
+function fitNowTitle(titleEl, isCompact) {
+  const sizes = isCompact ? [56, 48, 42, 38, 34] : [96, 84, 72, 64, 56, 48];
   for (const size of sizes) {
     titleEl.style.fontSize = size + 'px';
     if (titleEl.offsetHeight <= size * 0.92 * 2 + 2) return;
@@ -254,9 +224,7 @@ function renderNowArea(current, upcoming) {
   const cardsEl = document.getElementById('now-cards');
   const overflowEl = document.getElementById('overflow-strip');
 
-  const gridLabel = document.getElementById('now-grid-label');
-  area.classList.remove('now-1up', 'now-2up', 'now-grid', 'now-upcoming-only');
-  gridLabel.hidden = true;
+  area.classList.remove('now-1up', 'now-2up', 'now-upcoming-only');
 
   if (current.length === 0 && upcoming.length === 0) {
     area.style.display = 'none';
@@ -281,13 +249,9 @@ function renderNowArea(current, upcoming) {
   area.style.display = 'flex';
   doneArea.style.display = 'none';
 
-  // Staff-starred (priority) programs get the cards first; then longest-remaining first.
-  const sorted = [...current].sort((a, b) =>
-    (b.priority ? 1 : 0) - (a.priority ? 1 : 0) || toMin(b.endTime) - toMin(a.endTime));
-  // 3 or more at once: a 2x2 grid of smaller cards (4 max, the rest go in "Also running").
-  const useGrid = sorted.length >= 3;
-  const primary = sorted.slice(0, useGrid ? 4 : 2);
-  const overflow = sorted.slice(primary.length);
+  const sorted = [...current].sort((a, b) => toMin(b.endTime) - toMin(a.endTime));
+  const primary = sorted.slice(0, 2);
+  const overflow = sorted.slice(2);
 
   const nextEvent = upcoming[0];
   const showNextUp =
@@ -296,13 +260,11 @@ function renderNowArea(current, upcoming) {
     (toMin(nextEvent.startTime) - nowMinutes()) <= NEXT_UP_LOOKAHEAD_MIN;
 
   const totalCards = primary.length + (showNextUp ? 1 : 0);
-  area.classList.toggle('now-1up', !useGrid && totalCards === 1);
-  area.classList.toggle('now-2up', !useGrid && totalCards === 2);
-  area.classList.toggle('now-grid', useGrid);
-  gridLabel.hidden = !useGrid;
+  area.classList.toggle('now-1up', totalCards === 1);
+  area.classList.toggle('now-2up', totalCards === 2);
 
   cardsEl.innerHTML = '';
-  primary.forEach(ev => cardsEl.appendChild(useGrid ? makeGridCard(ev) : makeNowCard(ev)));
+  primary.forEach(ev => cardsEl.appendChild(makeNowCard(ev)));
   if (showNextUp) cardsEl.appendChild(makeNextUpCard(nextEvent));
 
   if (overflow.length > 0) {
@@ -320,8 +282,7 @@ function renderNowArea(current, upcoming) {
 
   requestAnimationFrame(() => {
     const isCompact = area.classList.contains('now-2up');
-    const isGrid = area.classList.contains('now-grid');
-    cardsEl.querySelectorAll('.now-title').forEach(t => fitNowTitle(t, isCompact, isGrid));
+    cardsEl.querySelectorAll('.now-title').forEach(t => fitNowTitle(t, isCompact));
   });
 }
 
@@ -331,7 +292,7 @@ function makeStripCard(ev) {
   const dur = Math.max(0, endMin - startMin);
   const sf = fmt12(startMin);
   const el = document.createElement('div');
-  el.className = 'event-card ' + catClass(ev.category) + (ev.source === 'manual' ? ' manual' : '') + (ev.priority ? ' priority' : '');
+  el.className = 'event-card ' + catClass(ev.category) + (ev.source === 'manual' ? ' manual' : '');
   el.innerHTML = `
     <div class="time-block">
       <div class="t">${sf.pretty}</div>
@@ -339,7 +300,7 @@ function makeStripCard(ev) {
       <div class="dur">${dur} MIN</div>
     </div>
     <div class="body">
-      <div class="title">${ev.priority ? '<span class="pri-star" aria-hidden="true">★</span>' : ''}${esc(ev.title)}</div>
+      <div class="title">${esc(ev.title)}</div>
       <span class="cat">${esc(ev.category || 'Program')}</span>
       <div class="loc">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
@@ -435,8 +396,7 @@ function sameUpcomingList(a, b) {
   for (let i = 0; i < a.length; i++) {
     if (a[i].startTime !== b[i].startTime ||
         a[i].endTime !== b[i].endTime ||
-        a[i].title !== b[i].title ||
-        !!a[i].priority !== !!b[i].priority) return false;
+        a[i].title !== b[i].title) return false;
   }
   return true;
 }
@@ -506,12 +466,7 @@ function render() {
     !!upcoming[0] &&
     (toMin(upcoming[0].startTime) - now) <= NEXT_UP_LOOKAHEAD_MIN;
   const dedupedUpcoming = heroBorrowsNext ? upcoming.slice(1) : upcoming;
-  // Strip stays in time order, but staff-starred (priority) programs are always on it,
-  // even when they start later than the cut-off; the other slots fill in time order.
-  const stripCap = stripPerPage() * (STRIP_MAX_CARDS / STRIP_PER_PAGE);
-  const starred = new Set(dedupedUpcoming.filter(e => e.priority).slice(0, stripCap));
-  const others = new Set(dedupedUpcoming.filter(e => !starred.has(e)).slice(0, stripCap - starred.size));
-  const stripPool = dedupedUpcoming.filter(e => starred.has(e) || others.has(e));
+  const stripPool = dedupedUpcoming.slice(0, stripPerPage() * (STRIP_MAX_CARDS / STRIP_PER_PAGE));
 
   renderClock();
   renderNowArea(current, upcoming);

@@ -134,8 +134,6 @@ The system fetches today's events from the SCI public calendar automatically. Th
 - See when the last successful scrape occurred in the status line
 - Type a name in the **Presenter** box to show it with the event; it saves when you leave the box
 
-Any event in the table (scraped or manual) has a **Priority** checkbox, just right of Show. When more programs run at once than the sign has big cards for, checked programs get the big cards first and the rest go to the "Also running" bar, so a live show like Zap won't get bumped by a smaller program. The checkbox applies to every showing of that program today and resets tomorrow.
-
 On a phone each event is its own card, with the checkbox on the left and the presenter box underneath.
 
 Click **Refresh from website** to force an immediate re-scrape if you've just updated the website.
